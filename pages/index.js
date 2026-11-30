@@ -19,7 +19,6 @@ export async function getStaticProps() {
 
   let tree = [];
 
-  // قراءة شجرة الفولدرات والملفات من رابط Google Drive
   const driveFile = path.join(publicDir, 'drive.txt');
   if (fs.existsSync(driveFile)) {
     const urls = fs
@@ -30,7 +29,7 @@ export async function getStaticProps() {
 
     for (const scriptUrl of urls) {
       try {
-        const res = await fetch(scriptUrl);
+        const res = await fetch(scriptUrl, { redirect: 'follow' });
         const data = await res.json();
         if (Array.isArray(data)) {
           tree = tree.concat(data);
@@ -140,7 +139,6 @@ export default function Home({ tree }) {
         }
       `}</style>
 
-      {/* شاشة عرض الملفات (PDF / MP3 / صور) جوه المنصة */}
       {activeFile && (
         <div
           dir="rtl"
