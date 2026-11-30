@@ -5,39 +5,107 @@ import { useState } from 'react';
 
 export async function getStaticProps() {
   const publicDir = path.join(process.cwd(), 'public');
+
+  // دالة لدمج الملفات في شجرة فولدرات متقسمة
+  function insertIntoTree(root, parts, fileUrl) {
+    let current = root;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const isFile = i === parts.length - 1;
+      if (isFile) {
+        current.push({ name: part, type: 'file', url: fileUrl });
+      } else {
+        let folder = current.find((item) => item.type === 'folder' && item.name === part);
+        if (!folder) {
+          folder = { name: part, type: 'folder', children: [] };
+          current.push(folder);
+        }
+        current = folder.children;
+      }
+    }
+  }
+
+  function sortTree(nodes) {
+    nodes.sort((a, b) => {
+      if (a.type === b.type) return a.name.localeCompare(b.name, 'ar');
+      return a.type === 'folder' ? -1 : 1;
+    });
+    nodes.forEach((n) => {
+      if (n.type === 'folder') sortTree(n.children);
+    });
+    return nodes;
+  }
+
   function scanDir(dir, baseUrl = '') {
     if (!fs.existsSync(dir)) return [];
     const items = fs.readdirSync(dir, { withFileTypes: true });
-    return items
-      .filter((item) => !item.name.startsWith('.') && item.name !== 'readme.txt')
-      .map((item) => {
-        const fullPath = path.join(dir, item.name);
-        const url = `${baseUrl}/${encodeURIComponent(item.name)}`;
-        if (item.isDirectory()) {
-          return {
-            name: item.name,
-            type: 'folder',
-            children: scanDir(fullPath, url),
-          };
-        }
-        return {
+    let result = [];
+
+    for (const item of items) {
+      if (item.name.startsWith('.') || item.name === 'readme.txt') continue;
+      const fullPath = path.join(dir, item.name);
+      const url = `${baseUrl}/${encodeURIComponent(item.name)}`;
+
+      if (item.isDirectory()) {
+        result.push({
           name: item.name,
-          type: 'file',
-          url,
-        };
-      })
-      .sort((a, b) => {
-        if (a.type === b.type) return a.name.localeCompare(b.name, 'ar');
-        return a.type === 'folder' ? -1 : 1;
-      });
+          type: 'folder',
+          children: scanDir(fullPath, url),
+        });
+      } else if (item.name !== 'archive.txt') {
+        result.push({ name: item.name, type: 'file', url });
+      }
+    }
+    return result;
   }
-  return { props: { tree: scanDir(publicDir) } };
+
+  let tree = scanDir(publicDir);
+
+  // سحب كل ملفات وفولدرات Archive.org أوتوماتيك من كلمة واحدة في archive.txt
+  const archiveFile = path.join(publicDir, 'archive.txt');
+  if (fs.existsSync(archiveFile)) {
+    const ids = fs
+      .readFileSync(archiveFile, 'utf8')
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    for (const id of ids) {
+      try {
+        const res = await fetch(`https://archive.org/metadata/${id}`);
+        const data = await res.json();
+        if (data && Array.isArray(data.files)) {
+          for (const f of data.files) {
+            // تجاهل ملفات النظام الخاصة بـ Archive وعرض ملفات المحاضرات فقط
+            if (
+              f.source === 'original' &&
+              !f.name.endsWith('_meta.xml') &&
+              !f.name.endsWith('_files.xml') &&
+              !f.name.endsWith('.sqlite')
+            ) {
+              const parts = f.name.split('/').filter(Boolean);
+              const fileUrl = `https://archive.org/download/${id}/${f.name
+                .split('/')
+                .map(encodeURIComponent)
+                .join('/')}`;
+              insertIntoTree(tree, parts, fileUrl);
+            }
+          }
+        }
+      } catch (e) {
+        console.error('Archive fetch error:', e);
+      }
+    }
+  }
+
+  return { props: { tree: sortTree(tree) } };
 }
 
 export default function Home({ tree }) {
   const [stack, setStack] = useState([{ name: 'الرئيسية', children: tree }]);
   const [dark, setDark] = useState(true);
   const [search, setSearch] = useState('');
+  const [activeFile, setActiveFile] = useState(null); // لفتح الـ PDF جوه المنصة
 
   const current = stack[stack.length - 1];
   const filtered = current.children.filter((item) =>
@@ -75,6 +143,16 @@ export default function Home({ tree }) {
     setSearch('');
   };
 
+  // تجهيز رابط العرض الداخلي عشان يشتغل على الموبايل والكمبيوتر جوه المنصة
+  const getViewerUrl = (url) => {
+    const fullUrl = url.startsWith('http')
+      ? url
+      : typeof window !== 'undefined'
+      ? `${window.location.origin}${url}`
+      : url;
+    return `https://docs.google.com/gview?url=${encodeURIComponent(fullUrl)}&embedded=true`;
+  };
+
   return (
     <>
       <Head>
@@ -87,11 +165,7 @@ export default function Home({ tree }) {
       </Head>
 
       <style jsx global>{`
-        * {
-          box-sizing: border-box;
-          margin: 0;
-          padding: 0;
-        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
           background-color: ${theme.bg};
           color: ${theme.text};
@@ -108,8 +182,89 @@ export default function Home({ tree }) {
         }
       `}</style>
 
+      {/* شاشة عرض المحاضرة جوه المنصة (In-App PDF Viewer) */}
+      {activeFile && (
+        <div
+          dir="rtl"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 50,
+            background: '#0f172a',
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          <div
+            style={{
+              padding: '12px 16px',
+              background: '#1e293b',
+              borderBottom: '1px solid #334155',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 10,
+            }}
+          >
+            <button
+              onClick={() => setActiveFile(null)}
+              style={{
+                padding: '8px 16px',
+                borderRadius: 10,
+                border: 'none',
+                background: '#ef4444',
+                color: '#fff',
+                fontFamily: 'inherit',
+                fontWeight: 700,
+                fontSize: 14,
+                cursor: 'pointer',
+              }}
+            >
+              ✕ إغلاق
+            </button>
+
+            <span
+              style={{
+                color: '#f8fafc',
+                fontWeight: 700,
+                fontSize: 14,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {activeFile.name}
+            </span>
+
+            <a
+              href={activeFile.url}
+              download
+              target="_blank"
+              rel="noreferrer"
+              style={{
+                padding: '8px 14px',
+                borderRadius: 10,
+                background: '#2563eb',
+                color: '#fff',
+                textDecoration: 'none',
+                fontWeight: 700,
+                fontSize: 13,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              تحميل ⬇
+            </a>
+          </div>
+
+          <iframe
+            src={getViewerUrl(activeFile.url)}
+            style={{ flex: 1, width: '100%', border: 'none', background: '#fff' }}
+            title={activeFile.name}
+          />
+        </div>
+      )}
+
       <div dir="rtl" style={{ minHeight: '100vh', paddingBottom: 40 }}>
-        {/* الهيدر العلوي */}
         <header
           style={{
             background: theme.header,
@@ -120,15 +275,7 @@ export default function Home({ tree }) {
             zIndex: 10,
           }}
         >
-          <div
-            style={{
-              maxWidth: 760,
-              margin: '0 auto',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-            }}
-          >
+          <div style={{ maxWidth: 760, margin: '0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
               <h1 style={{ fontSize: 22, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span>🎓</span>
@@ -156,20 +303,8 @@ export default function Home({ tree }) {
           </div>
         </header>
 
-        {/* المحتوى الرئيسي */}
         <main style={{ maxWidth: 760, margin: '24px auto', padding: '0 16px' }}>
-          {/* مسار التنقل (Breadcrumbs) */}
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              gap: 8,
-              marginBottom: 16,
-              fontSize: 14,
-              color: theme.subText,
-            }}
-          >
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 16, fontSize: 14, color: theme.subText }}>
             {stack.map((step, i) => (
               <span key={i} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <button
@@ -192,7 +327,6 @@ export default function Home({ tree }) {
             ))}
           </div>
 
-          {/* شريط البحث + زرار الرجوع */}
           <div style={{ display: 'flex', gap: 10, marginBottom: 20 }}>
             <input
               type="text"
@@ -232,21 +366,10 @@ export default function Home({ tree }) {
             )}
           </div>
 
-          {/* قائمة الفولدرات والملفات */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {filtered.length === 0 ? (
-              <div
-                style={{
-                  textAlign: 'center',
-                  padding: '48px 20px',
-                  background: theme.card,
-                  borderRadius: 16,
-                  border: `1px solid ${theme.border}`,
-                  color: theme.subText,
-                }}
-              >
+              <div style={{ textAlign: 'center', padding: '48px 20px', background: theme.card, borderRadius: 16, border: `1px solid ${theme.border}`, color: theme.subText }}>
                 <p style={{ fontSize: 16, fontWeight: 700 }}>لا توجد ملفات أو مجلدات هنا بعد</p>
-                <p style={{ fontSize: 13, marginTop: 6 }}>ارفع الفولدرات داخل مجلد public على GitHub وستظهر هنا تلقائيًا</p>
               </div>
             ) : (
               filtered.map((item, idx) =>
@@ -270,95 +393,47 @@ export default function Home({ tree }) {
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                      <span
-                        style={{
-                          width: 42,
-                          height: 42,
-                          borderRadius: 10,
-                          background: theme.accentBg,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          fontSize: 20,
-                        }}
-                      >
+                      <span style={{ width: 42, height: 42, borderRadius: 10, background: theme.accentBg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>
                         📁
                       </span>
                       <div>
                         <div style={{ fontWeight: 700, fontSize: 16 }}>{item.name}</div>
-                        <div style={{ fontSize: 12, color: theme.subText }}>
-                          {item.children.length} عناصر
-                        </div>
+                        <div style={{ fontSize: 12, color: theme.subText }}>{item.children.length} عناصر</div>
                       </div>
                     </div>
-                    <span
-                      style={{
-                        width: 32,
-                        height: 32,
-                        borderRadius: '50%',
-                        background: theme.bg,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: 14,
-                        color: theme.subText,
-                      }}
-                    >
+                    <span style={{ width: 32, height: 32, borderRadius: '50%', background: theme.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, color: theme.subText }}>
                       ❮
                     </span>
                   </div>
                 ) : (
-                  <a
+                  <div
                     key={idx}
                     className="item-card"
-                    href={item.url}
-                    target="_blank"
-                    rel="noreferrer"
+                    onClick={() => setActiveFile(item)}
                     style={{
                       padding: '16px 20px',
                       borderRadius: 14,
                       background: theme.card,
                       border: `1px solid ${theme.border}`,
-                      textDecoration: 'none',
-                      color: theme.text,
+                      cursor: 'pointer',
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                      <span
-                        style={{
-                          width: 42,
-                          height: 42,
-                          borderRadius: 10,
-                          background: 'rgba(239, 68, 68, 0.14)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          fontSize: 20,
-                        }}
-                      >
+                      <span style={{ width: 42, height: 42, borderRadius: 10, background: 'rgba(239, 68, 68, 0.14)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>
                         📄
                       </span>
                       <div>
                         <div style={{ fontWeight: 700, fontSize: 15 }}>{item.name}</div>
-                        <div style={{ fontSize: 12, color: theme.subText }}>ملف محاضرة / PDF</div>
+                        <div style={{ fontSize: 12, color: theme.subText }}>اضغط للقراءة داخل المنصة</div>
                       </div>
                     </div>
-                    <span
-                      style={{
-                        padding: '6px 14px',
-                        borderRadius: 8,
-                        background: theme.accentBg,
-                        color: theme.accent,
-                        fontWeight: 700,
-                        fontSize: 13,
-                      }}
-                    >
-                      فتح ↗
+                    <span style={{ padding: '6px 14px', borderRadius: 8, background: theme.accentBg, color: theme.accent, fontWeight: 700, fontSize: 13 }}>
+                      عرض 📖
                     </span>
-                  </a>
+                  </div>
                 )
               )
             )}
