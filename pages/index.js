@@ -6,91 +6,37 @@ import { useState, useMemo } from 'react';
 export async function getStaticProps() {
   const publicDir = path.join(process.cwd(), 'public');
 
-  function insertIntoTree(root, parts, fileUrl) {
-    let current = root;
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      const isFile = i === parts.length - 1;
-      if (isFile) {
-        current.push({ name: part, type: 'file', url: fileUrl });
-      } else {
-        let folder = current.find((item) => item.type === 'folder' && item.name === part);
-        if (!folder) {
-          folder = { name: part, type: 'folder', children: [] };
-          current.push(folder);
-        }
-        current = folder.children;
-      }
-    }
-  }
-
   function sortTree(nodes) {
     nodes.sort((a, b) => {
       if (a.type === b.type) return a.name.localeCompare(b.name, 'ar');
       return a.type === 'folder' ? -1 : 1;
     });
     nodes.forEach((n) => {
-      if (n.type === 'folder') sortTree(n.children);
+      if (n.type === 'folder' && Array.isArray(n.children)) sortTree(n.children);
     });
     return nodes;
   }
 
-  function scanDir(dir, baseUrl = '') {
-    if (!fs.existsSync(dir)) return [];
-    const items = fs.readdirSync(dir, { withFileTypes: true });
-    let result = [];
+  let tree = [];
 
-    for (const item of items) {
-      if (item.name.startsWith('.') || item.name === 'readme.txt') continue;
-      const fullPath = path.join(dir, item.name);
-      const url = `${baseUrl}/${encodeURIComponent(item.name)}`;
-
-      if (item.isDirectory()) {
-        result.push({
-          name: item.name,
-          type: 'folder',
-          children: scanDir(fullPath, url),
-        });
-      } else if (item.name !== 'archive.txt') {
-        result.push({ name: item.name, type: 'file', url });
-      }
-    }
-    return result;
-  }
-
-  let tree = scanDir(publicDir);
-
-  const archiveFile = path.join(publicDir, 'archive.txt');
-  if (fs.existsSync(archiveFile)) {
-    const ids = fs
-      .readFileSync(archiveFile, 'utf8')
+  // قراءة شجرة الفولدرات والملفات من رابط Google Drive
+  const driveFile = path.join(publicDir, 'drive.txt');
+  if (fs.existsSync(driveFile)) {
+    const urls = fs
+      .readFileSync(driveFile, 'utf8')
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean);
 
-    for (const id of ids) {
+    for (const scriptUrl of urls) {
       try {
-        const res = await fetch(`https://archive.org/metadata/${id}`);
+        const res = await fetch(scriptUrl);
         const data = await res.json();
-        if (data && Array.isArray(data.files)) {
-          for (const f of data.files) {
-            if (
-              f.source === 'original' &&
-              !f.name.endsWith('_meta.xml') &&
-              !f.name.endsWith('_files.xml') &&
-              !f.name.endsWith('.sqlite')
-            ) {
-              const parts = f.name.split('/').filter(Boolean);
-              const fileUrl = `https://archive.org/download/${id}/${f.name
-                .split('/')
-                .map(encodeURIComponent)
-                .join('/')}`;
-              insertIntoTree(tree, parts, fileUrl);
-            }
-          }
+        if (Array.isArray(data)) {
+          tree = tree.concat(data);
         }
       } catch (e) {
-        console.error('Archive fetch error:', e);
+        console.error('Drive fetch error:', e);
       }
     }
   }
@@ -102,15 +48,16 @@ export default function Home({ tree }) {
   const [stack, setStack] = useState([{ name: 'الرئيسية', children: tree }]);
   const [dark, setDark] = useState(true);
   const [search, setSearch] = useState('');
-  const [filterType, setFilterType] = useState('all'); // all | folder | file
+  const [filterType, setFilterType] = useState('all');
   const [activeFile, setActiveFile] = useState(null);
 
   const current = stack[stack.length - 1];
 
   const { foldersCount, filesCount, filtered } = useMemo(() => {
-    const fCount = current.children.filter((i) => i.type === 'folder').length;
-    const dCount = current.children.filter((i) => i.type === 'file').length;
-    const list = current.children.filter((item) => {
+    const children = current.children || [];
+    const fCount = children.filter((i) => i.type === 'folder').length;
+    const dCount = children.filter((i) => i.type === 'file').length;
+    const list = children.filter((item) => {
       const matchSearch = item.name.toLowerCase().includes(search.toLowerCase());
       const matchType = filterType === 'all' || item.type === filterType;
       return matchSearch && matchType;
@@ -156,15 +103,6 @@ export default function Home({ tree }) {
     setFilterType('all');
   };
 
-  const getViewerUrl = (url) => {
-    const fullUrl = url.startsWith('http')
-      ? url
-      : typeof window !== 'undefined'
-      ? `${window.location.origin}${url}`
-      : url;
-    return `https://docs.google.com/gview?url=${encodeURIComponent(fullUrl)}&embedded=true`;
-  };
-
   return (
     <>
       <Head>
@@ -200,17 +138,9 @@ export default function Home({ tree }) {
         .hub-card:active {
           transform: scale(0.99);
         }
-        ::-webkit-scrollbar {
-          width: 6px;
-          height: 6px;
-        }
-        ::-webkit-scrollbar-thumb {
-          background: ${theme.border};
-          border-radius: 999px;
-        }
       `}</style>
 
-      {/* شاشة قراءة الـ PDF داخل المنصة */}
+      {/* شاشة عرض الملفات (PDF / MP3 / صور) جوه المنصة */}
       {activeFile && (
         <div
           dir="rtl"
@@ -265,8 +195,7 @@ export default function Home({ tree }) {
             </span>
 
             <a
-              href={activeFile.url}
-              download
+              href={activeFile.downloadUrl || activeFile.url}
               target="_blank"
               rel="noreferrer"
               style={{
@@ -285,15 +214,15 @@ export default function Home({ tree }) {
           </div>
 
           <iframe
-            src={getViewerUrl(activeFile.url)}
-            style={{ flex: 1, width: '100%', border: 'none', background: '#fff' }}
+            src={activeFile.url}
+            style={{ flex: 1, width: '100%', border: 'none', background: '#0b1120' }}
             title={activeFile.name}
+            allow="autoplay"
           />
         </div>
       )}
 
       <div dir="rtl" style={{ minHeight: '100vh', paddingBottom: 80 }}>
-        {/* الهيدر العلوي بتصميم التطبيق */}
         <header
           style={{
             background: dark ? 'rgba(11, 17, 32, 0.88)' : 'rgba(241, 245, 249, 0.9)',
@@ -334,9 +263,7 @@ export default function Home({ tree }) {
                 🎓
               </div>
               <div>
-                <h1 style={{ fontSize: 19, fontWeight: 800, letterSpacing: '-0.3px' }}>
-                  Campus Hub
-                </h1>
+                <h1 style={{ fontSize: 19, fontWeight: 800 }}>Campus Hub</h1>
                 <p style={{ fontSize: 12, color: theme.subText, fontWeight: 600 }}>
                   منصة المحاضرات والملخصات
                 </p>
@@ -366,9 +293,7 @@ export default function Home({ tree }) {
           </div>
         </header>
 
-        {/* الحاوية الرئيسية */}
         <main style={{ maxWidth: 680, margin: '20px auto', padding: '0 16px' }}>
-          {/* بانر الترحيب ومؤشر المسار */}
           <div
             style={{
               background: theme.surface,
@@ -413,7 +338,6 @@ export default function Home({ tree }) {
               )}
             </div>
 
-            {/* مسار التنقل (Breadcrumbs) */}
             <div
               style={{
                 display: 'flex',
@@ -447,7 +371,6 @@ export default function Home({ tree }) {
             </div>
           </div>
 
-          {/* أزرار الكبسولة للفلترة (الكل / المجلدات / المحاضرات) */}
           <div
             style={{
               display: 'flex',
@@ -458,7 +381,7 @@ export default function Home({ tree }) {
             }}
           >
             {[
-              { id: 'all', label: `الكل (${current.children.length})` },
+              { id: 'all', label: `الكل (${(current.children || []).length})` },
               { id: 'folder', label: `المجلدات (${foldersCount})` },
               { id: 'file', label: `الملفات (${filesCount})` },
             ].map((tab) => {
@@ -478,7 +401,6 @@ export default function Home({ tree }) {
                     fontSize: 13,
                     cursor: 'pointer',
                     whiteSpace: 'nowrap',
-                    transition: 'all 0.2s ease',
                   }}
                 >
                   {tab.label}
@@ -487,7 +409,6 @@ export default function Home({ tree }) {
             })}
           </div>
 
-          {/* شريط البحث السريع */}
           <div style={{ marginBottom: 18 }}>
             <input
               type="text"
@@ -508,7 +429,6 @@ export default function Home({ tree }) {
             />
           </div>
 
-          {/* كروت المواد والمحاضرات */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {filtered.length === 0 ? (
               <div
@@ -524,9 +444,6 @@ export default function Home({ tree }) {
                 <div style={{ fontSize: 32, marginBottom: 8 }}>📂</div>
                 <p style={{ fontSize: 15, fontWeight: 700, color: theme.text }}>
                   لا توجد عناصر مطابقة هنا
-                </p>
-                <p style={{ fontSize: 12, marginTop: 4 }}>
-                  تأكد من اكتمال رفع الملفات أو جرّب البحث بكلمة أخرى
                 </p>
               </div>
             ) : (
@@ -569,7 +486,7 @@ export default function Home({ tree }) {
                       <div>
                         <div style={{ fontWeight: 800, fontSize: 16 }}>{item.name}</div>
                         <div style={{ fontSize: 12, color: theme.subText, marginTop: 2 }}>
-                          يحتوي على {item.children.length} عناصر
+                          يحتوي على {(item.children || []).length} عناصر
                         </div>
                       </div>
                     </div>
@@ -637,7 +554,7 @@ export default function Home({ tree }) {
                           {item.name}
                         </div>
                         <div style={{ fontSize: 12, color: theme.subText, marginTop: 2 }}>
-                          اضغط للمعاينة والقراءة داخل المنصة
+                          اضغط للعرض والتشغيل داخل المنصة
                         </div>
                       </div>
                     </div>
@@ -654,7 +571,7 @@ export default function Home({ tree }) {
                         flexShrink: 0,
                       }}
                     >
-                      قراءة 📖
+                      فتح 📖
                     </span>
                   </div>
                 )
