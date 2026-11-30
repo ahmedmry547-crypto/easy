@@ -1,7 +1,6 @@
 import Head from 'next/head';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 
-// --- نظام قاعدة البيانات الداخلية لحفظ الملفات أوفلاين جوه التطبيق (IndexedDB) ---
 const DB_NAME = 'DaftaryOfflineDB';
 const DB_VERSION = 1;
 
@@ -11,12 +10,8 @@ function openDB() {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
-      if (!db.objectStoreNames.contains('files')) {
-        db.createObjectStore('files', { keyPath: 'id' });
-      }
-      if (!db.objectStoreNames.contains('folders')) {
-        db.createObjectStore('folders', { keyPath: 'id' });
-      }
+      if (!db.objectStoreNames.contains('files')) db.createObjectStore('files', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('folders')) db.createObjectStore('folders', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -73,6 +68,92 @@ function getFileIcon(name = '') {
   return { icon: '📄', label: 'ملف دراسي', color: '#38bdf8' };
 }
 
+// عارض PDF مخصص للأندرويد يعمل بدون إنترنت 100%
+function OfflinePdfCanvasViewer({ blob }) {
+  const containerRef = useRef(null);
+  const [status, setStatus] = useState('جاري تجهيز صفحات الكتاب...');
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function renderPdf() {
+      try {
+        if (!window.pdfjsLib) {
+          await new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+            script.onload = resolve;
+            script.onerror = reject;
+            document.head.appendChild(script);
+          });
+        }
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        const arrayBuffer = await blob.arrayBuffer();
+        const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        if (cancelled || !containerRef.current) return;
+
+        containerRef.current.innerHTML = '';
+        setStatus('');
+
+        for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+          if (cancelled) break;
+          const page = await pdf.getPage(pageNum);
+          const unscaledViewport = page.getViewport({ scale: 1 });
+          const desiredWidth = Math.min(window.innerWidth - 24, 800);
+          const scale = (desiredWidth / unscaledViewport.width) * (window.devicePixelRatio || 1.5);
+          const viewport = page.getViewport({ scale });
+
+          const canvas = document.createElement('canvas');
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          canvas.style.width = desiredWidth + 'px';
+          canvas.style.height = 'auto';
+          canvas.style.borderRadius = '10px';
+          canvas.style.marginBottom = '12px';
+          canvas.style.background = '#fff';
+          canvas.style.boxShadow = '0 4px 16px rgba(0,0,0,0.4)';
+
+          containerRef.current.appendChild(canvas);
+          const ctx = canvas.getContext('2d');
+          await page.render({ canvasContext: ctx, viewport }).promise;
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setStatus('تعذر عرض صفحات الـ PDF داخل التطبيق. تأكد من فتح الملف مرة واحدة أثناء وجود نت لتفعيل القارئ.');
+        }
+      }
+    }
+
+    renderPdf();
+    return () => {
+      cancelled = true;
+    };
+  }, [blob]);
+
+  return (
+    <div
+      style={{
+        flex: 1,
+        overflowY: 'auto',
+        padding: '14px 12px',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        background: '#0b1120',
+      }}
+    >
+      {status && (
+        <p style={{ color: '#94a3b8', fontWeight: 700, marginTop: 40, textAlign: 'center', padding: '0 20px' }}>
+          {status}
+        </p>
+      )}
+      <div ref={containerRef} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }} />
+    </div>
+  );
+}
+
 export default function Home() {
   const [tree, setTree] = useState([]);
   const [scriptUrls, setScriptUrls] = useState([]);
@@ -80,18 +161,15 @@ export default function Home() {
   const [syncing, setSyncing] = useState(false);
   const [isOfflineMode, setIsOfflineMode] = useState(false);
 
-  // التنقل والتبويبات
-  const [activeTab, setActiveTab] = useState('drive'); // 'drive' | 'downloads'
+  const [activeTab, setActiveTab] = useState('drive');
   const [stack, setStack] = useState([{ name: 'الرئيسية', children: [] }]);
   const [dark, setDark] = useState(true);
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState('all');
 
-  // عارض الملفات الداخلي
   const [activeFile, setActiveFile] = useState(null);
   const [offlineBlobUrl, setOfflineBlobUrl] = useState(null);
 
-  // نظام التنزيلات الأوفلاين داخل التطبيق
   const [savedFiles, setSavedFiles] = useState([]);
   const [savedFolders, setSavedFolders] = useState([]);
   const [currentOfflineFolder, setCurrentOfflineFolder] = useState('root');
@@ -105,7 +183,6 @@ export default function Home() {
     setTimeout(() => setToast(null), 3200);
   };
 
-  // تحميل المحفوظات الأوفلاين من ذاكرة التطبيق
   const loadOfflineVault = async () => {
     try {
       const [files, folders] = await Promise.all([dbGetAll('files'), dbGetAll('folders')]);
@@ -116,16 +193,12 @@ export default function Home() {
     }
   };
 
-  // جلب البيانات تلقائياً ولايف من Google Drive
   const fetchDriveLive = async (manual = false) => {
     if (manual) setSyncing(true);
     try {
       const txtRes = await fetch('/drive.txt?t=' + Date.now());
       const txt = await txtRes.text();
-      const urls = txt
-        .split('\n')
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const urls = txt.split('\n').map((s) => s.trim()).filter(Boolean);
       setScriptUrls(urls);
 
       let merged = [];
@@ -142,11 +215,10 @@ export default function Home() {
       if (manual) showToast('✅ تم تحديث أحدث المحاضرات من الدرايف!', 'success');
     } catch (e) {
       const cached = localStorage.getItem('daftary_tree_cache');
-      if (cached) {
-        setTree(JSON.parse(cached));
-      }
+      if (cached) setTree(JSON.parse(cached));
       setIsOfflineMode(true);
-      if (manual) showToast('⚠️ لا يوجد اتصال بالإنترنت، تم فتح المحفوظات', 'warn');
+      setActiveTab('downloads');
+      if (manual) showToast('⚠️ لا يوجد إنترنت — تم فتح قسم التنزيلات', 'warn');
     } finally {
       setLoading(false);
       setSyncing(false);
@@ -154,6 +226,17 @@ export default function Home() {
   };
 
   useEffect(() => {
+    // تسجيل Service Worker لتشغيل التطبيق بدون إنترنت
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+    // تحميل محرك قراءة الـ PDF مسبقاً ليعمل أوفلاين
+    if (!window.pdfjsLib) {
+      const s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      document.head.appendChild(s);
+    }
+
     loadOfflineVault();
     const cached = localStorage.getItem('daftary_tree_cache');
     if (cached) {
@@ -162,15 +245,19 @@ export default function Home() {
       setStack([{ name: 'الرئيسية', children: parsed }]);
       setLoading(false);
     }
-    fetchDriveLive(false);
+    if (!navigator.onLine) {
+      setIsOfflineMode(true);
+      setActiveTab('downloads');
+      setLoading(false);
+    } else {
+      fetchDriveLive(false);
+    }
   }, []);
 
-  // تحديث الشجرة مع الحفاظ على مكان الطالب الحالي لو عمل Refresh
   useEffect(() => {
     if (tree.length > 0) {
       setStack((prev) => {
         if (prev.length <= 1) return [{ name: 'الرئيسية', children: tree }];
-        // إعادة بناء المسار الحالي بعد التحديث
         let nextStack = [{ name: 'الرئيسية', children: tree }];
         let cursor = tree;
         for (let i = 1; i < prev.length; i++) {
@@ -178,19 +265,16 @@ export default function Home() {
           if (found) {
             nextStack.push(found);
             cursor = found.children || [];
-          } else {
-            break;
-          }
+          } else break;
         }
         return nextStack;
       });
     }
   }, [tree]);
 
-  // دالة حفظ ملف واحد داخل التطبيق (IndexedDB) في نفس الصفحة
   const saveSingleFileOffline = async (fileItem, targetFolderId = 'root', silent = false) => {
     if (!fileItem.id || scriptUrls.length === 0) {
-      if (!silent) showToast('⚠️ تأكد من تحديث كود Apps Script أولاً', 'warn');
+      if (!silent) showToast('⚠️ تأكد من الاتصال بالإنترنت أولاً', 'warn');
       return false;
     }
     setDownloadingIds((prev) => ({ ...prev, [fileItem.id]: true }));
@@ -201,18 +285,12 @@ export default function Home() {
       const res = await fetch(apiUrl, { redirect: 'follow' });
       const data = await res.json();
 
-      if (data.error || !data.base64) {
-        throw new Error(data.error || 'فشل سحب الملف');
-      }
+      if (data.error || !data.base64) throw new Error(data.error || 'فشل سحب الملف');
 
-      // تحويل Base64 إلى Blob ليخزن داخل التطبيق
       const byteChars = atob(data.base64);
       const byteNumbers = new Array(byteChars.length);
-      for (let i = 0; i < byteChars.length; i++) {
-        byteNumbers[i] = byteChars.charCodeAt(i);
-      }
-      const byteArray = new Uint8Array(byteNumbers);
-      const blob = new Blob([byteArray], { type: data.mimeType || 'application/pdf' });
+      for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
+      const blob = new Blob([new Uint8Array(byteNumbers)], { type: data.mimeType || 'application/pdf' });
 
       await dbPut('files', {
         id: fileItem.id,
@@ -228,7 +306,7 @@ export default function Home() {
       if (!silent) showToast(`📥 تم حفظ "${fileItem.name}" في قسم التنزيلات!`, 'success');
       return true;
     } catch (e) {
-      if (!silent) showToast(`❌ تعذر حفظ "${fileItem.name}" (تأكد من حجم الملف والنت)`, 'warn');
+      if (!silent) showToast(`❌ تعذر حفظ "${fileItem.name}"`, 'warn');
       return false;
     } finally {
       setDownloadingIds((prev) => {
@@ -239,7 +317,6 @@ export default function Home() {
     }
   };
 
-  // دالة حفظ فولدر كامل بكل ملفاته داخل التطبيق بضغطة واحدة
   const saveEntireFolderOffline = async (folderItem, parentOfflineId = 'root') => {
     const newOfflineFolderId = folderItem.id || 'fld_' + Date.now();
     await dbPut('folders', {
@@ -259,8 +336,7 @@ export default function Home() {
 
     let count = 0;
     for (const f of filesInside) {
-      const ok = await saveSingleFileOffline(f, newOfflineFolderId, true);
-      if (ok) count++;
+      if (await saveSingleFileOffline(f, newOfflineFolderId, true)) count++;
     }
     for (const sub of foldersInside) {
       await saveEntireFolderOffline(sub, newOfflineFolderId);
@@ -274,23 +350,14 @@ export default function Home() {
     showToast(`✅ تم حفظ مجلد "${folderItem.name}" (${count} ملفات) في التنزيلات!`, 'success');
   };
 
-  // فتح ملف (سواء أونلاين أو من المحفوظات أوفلاين)
   const handleOpenFile = (item, isOfflineItem = false) => {
     if (offlineBlobUrl) {
       URL.revokeObjectURL(offlineBlobUrl);
       setOfflineBlobUrl(null);
     }
 
-    if (isOfflineItem && item.blob) {
-      const url = URL.createObjectURL(item.blob);
-      setOfflineBlobUrl(url);
-      setActiveFile({ ...item, url, isLocal: true });
-      return;
-    }
-
-    // لو الملف محفوظ أوفلاين أصلاً والنت فاصل، افتحه من النسخة المحفوظة تلقائياً!
-    const localCopy = savedFiles.find((f) => f.id === item.id);
-    if (localCopy && localCopy.blob && (isOfflineMode || !navigator.onLine)) {
+    const localCopy = isOfflineItem ? item : savedFiles.find((f) => f.id === item.id);
+    if (localCopy && localCopy.blob && (isOfflineItem || isOfflineMode || !navigator.onLine)) {
       const url = URL.createObjectURL(localCopy.blob);
       setOfflineBlobUrl(url);
       setActiveFile({ ...localCopy, url, isLocal: true });
@@ -330,9 +397,7 @@ export default function Home() {
   const handleDeleteOfflineFolder = async (folderId) => {
     await dbDelete('folders', folderId);
     const filesInFolder = savedFiles.filter((f) => f.folderId === folderId);
-    for (const f of filesInFolder) {
-      await dbDelete('files', f.id);
-    }
+    for (const f of filesInFolder) await dbDelete('files', f.id);
     await loadOfflineVault();
     showToast('🗑️ تم حذف المجلد ومحتوياته');
   };
@@ -397,11 +462,21 @@ export default function Home() {
   const visibleOfflineFolders = savedFolders.filter((f) => f.parentId === currentOfflineFolder);
   const visibleOfflineFiles = savedFiles.filter((f) => f.folderId === currentOfflineFolder);
 
+  const isLocalPdf =
+    activeFile?.isLocal &&
+    (activeFile?.name?.toLowerCase().endsWith('.pdf') || activeFile?.mimeType === 'application/pdf');
+  const isLocalAudio =
+    activeFile?.isLocal &&
+    (activeFile?.name?.toLowerCase().match(/\.(mp3|wav|m4a|ogg)$/) ||
+      activeFile?.mimeType?.startsWith('audio/'));
+
   return (
     <>
       <Head>
         <title>دفتري | المنصة الدراسية</title>
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+        <meta name="theme-color" content="#0b1120" />
+        <link rel="manifest" href="/manifest.json" />
         <link
           href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&display=swap"
           rel="stylesheet"
@@ -423,49 +498,25 @@ export default function Home() {
           overflow-x: hidden;
         }
         @keyframes fadeSlideUp {
-          from {
-            opacity: 0;
-            transform: translateY(12px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
+          from { opacity: 0; transform: translateY(12px); }
+          to { opacity: 1; transform: translateY(0); }
         }
         @keyframes spin {
-          to {
-            transform: rotate(360deg);
-          }
+          to { transform: rotate(360deg); }
         }
-        .animate-item {
-          animation: fadeSlideUp 0.28s ease forwards;
-        }
-        .spin-icon {
-          display: inline-block;
-          animation: spin 0.9s linear infinite;
-        }
+        .animate-item { animation: fadeSlideUp 0.28s ease forwards; }
+        .spin-icon { display: inline-block; animation: spin 0.9s linear infinite; }
         .hub-card {
-          transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease,
-            box-shadow 0.2s ease, background-color 0.2s ease;
+          transition: transform 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
         }
         .hub-card:hover {
-          transform: translateY(-3px);
+          transform: translateY(-2px);
           border-color: ${theme.accent} !important;
           background-color: ${theme.surfaceHover} !important;
-          box-shadow: 0 10px 25px -10px rgba(56, 189, 248, 0.28);
         }
-        .hub-card:active {
-          transform: scale(0.98);
-        }
-        .action-btn {
-          transition: transform 0.15s ease, opacity 0.15s ease;
-        }
-        .action-btn:active {
-          transform: scale(0.92);
-        }
+        .action-btn:active { transform: scale(0.93); }
       `}</style>
 
-      {/* إشعار تفاعلي عائم (Toast) */}
       {toast && (
         <div
           dir="rtl"
@@ -486,14 +537,12 @@ export default function Home() {
             maxWidth: '92vw',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
-            animation: 'fadeSlideUp 0.25s ease',
           }}
         >
           {toast.msg}
         </div>
       )}
 
-      {/* عارض الملفات الداخلي (يعمل أونلاين وأوفلاين) */}
       {activeFile && (
         <div
           dir="rtl"
@@ -582,17 +631,36 @@ export default function Home() {
             )}
           </div>
 
-          <iframe
-            src={activeFile.url}
-            style={{ flex: 1, width: '100%', border: 'none', background: '#0b1120' }}
-            title={activeFile.name}
-            allow="autoplay"
-          />
+          {isLocalPdf && activeFile.blob ? (
+            <OfflinePdfCanvasViewer blob={activeFile.blob} />
+          ) : isLocalAudio ? (
+            <div
+              style={{
+                flex: 1,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 24,
+                gap: 20,
+              }}
+            >
+              <div style={{ fontSize: 64 }}>🎧</div>
+              <p style={{ color: '#f8fafc', fontWeight: 800, textAlign: 'center' }}>{activeFile.name}</p>
+              <audio controls autoPlay src={activeFile.url} style={{ width: '100%', maxWidth: 420 }} />
+            </div>
+          ) : (
+            <iframe
+              src={activeFile.url}
+              style={{ flex: 1, width: '100%', border: 'none', background: '#0b1120' }}
+              title={activeFile.name}
+              allow="autoplay"
+            />
+          )}
         </div>
       )}
 
       <div dir="rtl" style={{ minHeight: '100vh', paddingBottom: 90 }}>
-        {/* الهيدر العلوي */}
         <header
           style={{
             background: dark ? 'rgba(11, 17, 32, 0.88)' : 'rgba(241, 245, 249, 0.92)',
@@ -631,7 +699,6 @@ export default function Home() {
                   alignItems: 'center',
                   justifyContent: 'center',
                   fontSize: 22,
-                  boxShadow: '0 6px 18px rgba(56, 189, 248, 0.3)',
                 }}
               >
                 📚
@@ -661,7 +728,6 @@ export default function Home() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <button
                 onClick={() => fetchDriveLive(true)}
-                title="تحديث المحاضرات الآن"
                 className="action-btn"
                 style={{
                   width: 38,
@@ -702,7 +768,6 @@ export default function Home() {
             </div>
           </div>
 
-          {/* شريط التبديل بين (المواد أونلاين) و (قسم التنزيلات أوفلاين) */}
           <div
             style={{
               maxWidth: 700,
@@ -728,7 +793,6 @@ export default function Home() {
                 fontWeight: 800,
                 fontSize: 13,
                 cursor: 'pointer',
-                transition: 'all 0.2s ease',
               }}
             >
               ☁️ المواد والمحاضرات
@@ -750,7 +814,6 @@ export default function Home() {
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: 6,
-                transition: 'all 0.2s ease',
               }}
             >
               <span>📥 قسم التنزيلات</span>
@@ -774,7 +837,6 @@ export default function Home() {
         <main style={{ maxWidth: 700, margin: '18px auto', padding: '0 16px' }}>
           {activeTab === 'drive' ? (
             <>
-              {/* بطاقة المسار الحالي */}
               <div
                 style={{
                   background: theme.surface,
@@ -820,7 +882,6 @@ export default function Home() {
                   )}
                 </div>
 
-                {/* مسار التنقل Breadcrumbs */}
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, fontSize: 12 }}>
                   {stack.map((step, i) => (
                     <span key={i} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
@@ -845,7 +906,6 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* فلاتر وبحث */}
               <div style={{ display: 'flex', gap: 8, marginBottom: 12, overflowX: 'auto' }}>
                 {[
                   { id: 'all', label: `الكل (${(current.children || []).length})` },
@@ -896,7 +956,6 @@ export default function Home() {
                 />
               </div>
 
-              {/* قائمة الفولدرات والملفات */}
               {loading ? (
                 <div style={{ textAlign: 'center', padding: 50, color: theme.subText }}>
                   <div style={{ fontSize: 30, marginBottom: 10 }} className="spin-icon">
@@ -988,14 +1047,12 @@ export default function Home() {
                             </div>
                           </div>
 
-                          {/* زرار تنزيل المجلد بالكامل داخل التطبيق في نفس الصفحة */}
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
                               saveEntireFolderOffline(item);
                             }}
                             disabled={isFolderDownloading}
-                            title="حفظ المجلد بالكامل داخل التطبيق"
                             className="action-btn"
                             style={{
                               padding: '7px 12px',
@@ -1080,15 +1137,11 @@ export default function Home() {
                           </div>
                         </div>
 
-                        {/* زرار تنزيل وحفظ الملف داخل التطبيق في نفس الصفحة */}
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (isSaved) {
-                              setActiveTab('downloads');
-                            } else {
-                              saveSingleFileOffline(item);
-                            }
+                            if (isSaved) setActiveTab('downloads');
+                            else saveSingleFileOffline(item);
                           }}
                           disabled={isBusy}
                           className="action-btn"
@@ -1115,7 +1168,6 @@ export default function Home() {
               )}
             </>
           ) : (
-            /* ================= قسم التنزيلات (مكتبة الطالب الأوفلاين داخل التطبيق) ================= */
             <div className="animate-item">
               <div
                 style={{
@@ -1149,9 +1201,7 @@ export default function Home() {
                   <div style={{ display: 'flex', gap: 8 }}>
                     {currentOfflineFolder !== 'root' && (
                       <button
-                        onClick={() =>
-                          setCurrentOfflineFolder(currentFolderObj?.parentId || 'root')
-                        }
+                        onClick={() => setCurrentOfflineFolder(currentFolderObj?.parentId || 'root')}
                         className="action-btn"
                         style={{
                           padding: '8px 14px',
@@ -1195,7 +1245,7 @@ export default function Home() {
                       type="text"
                       value={newFolderName}
                       onChange={(e) => setNewFolderName(e.target.value)}
-                      placeholder="اسم المجلد الجديد (مثلاً: مراجعة الميدتيرم)..."
+                      placeholder="اسم المجلد الجديد..."
                       style={{
                         flex: 1,
                         padding: '10px 14px',
@@ -1244,12 +1294,11 @@ export default function Home() {
                     قسم التنزيلات فاضي حالياً
                   </p>
                   <p style={{ fontSize: 13, lineHeight: 1.6 }}>
-                    اضغط على زرار <strong>"تنزيل 📥"</strong> جنب أي محاضرة أو <strong>"تنزيل الكل"</strong> لأي مادة، وهتتحفظ هنا جوه التطبيق تفتحها من غير نت!
+                    اضغط على <strong>"تنزيل 📥"</strong> جنب أي محاضرة وهتتحفظ هنا تفتحها من غير نت!
                   </p>
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
-                  {/* عرض الفولدرات المحفوظة */}
                   {visibleOfflineFolders.map((fld) => {
                     const countInside = savedFiles.filter((f) => f.folderId === fld.id).length;
                     return (
@@ -1301,7 +1350,6 @@ export default function Home() {
 
                         <button
                           onClick={() => handleDeleteOfflineFolder(fld.id)}
-                          title="حذف المجلد"
                           style={{
                             padding: '7px 12px',
                             borderRadius: 999,
@@ -1320,7 +1368,6 @@ export default function Home() {
                     );
                   })}
 
-                  {/* عرض الملفات المحفوظة */}
                   {visibleOfflineFiles.map((fileObj) => {
                     const meta = getFileIcon(fileObj.name);
                     const sizeMB = fileObj.size ? (fileObj.size / (1024 * 1024)).toFixed(1) + ' MB' : '';
@@ -1427,7 +1474,6 @@ export default function Home() {
                           </div>
                         </div>
 
-                        {/* شريط تنظيم سريع لنقل الملف لأي فولدر أنشأه الطالب */}
                         {savedFolders.length > 0 && (
                           <div
                             style={{
