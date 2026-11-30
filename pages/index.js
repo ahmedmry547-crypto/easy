@@ -1,12 +1,11 @@
 import fs from 'fs';
 import path from 'path';
 import Head from 'next/head';
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 
 export async function getStaticProps() {
   const publicDir = path.join(process.cwd(), 'public');
 
-  // دالة لدمج الملفات في شجرة فولدرات متقسمة
   function insertIntoTree(root, parts, fileUrl) {
     let current = root;
     for (let i = 0; i < parts.length; i++) {
@@ -61,7 +60,6 @@ export async function getStaticProps() {
 
   let tree = scanDir(publicDir);
 
-  // سحب كل ملفات وفولدرات Archive.org أوتوماتيك من كلمة واحدة في archive.txt
   const archiveFile = path.join(publicDir, 'archive.txt');
   if (fs.existsSync(archiveFile)) {
     const ids = fs
@@ -76,7 +74,6 @@ export async function getStaticProps() {
         const data = await res.json();
         if (data && Array.isArray(data.files)) {
           for (const f of data.files) {
-            // تجاهل ملفات النظام الخاصة بـ Archive وعرض ملفات المحاضرات فقط
             if (
               f.source === 'original' &&
               !f.name.endsWith('_meta.xml') &&
@@ -105,45 +102,60 @@ export default function Home({ tree }) {
   const [stack, setStack] = useState([{ name: 'الرئيسية', children: tree }]);
   const [dark, setDark] = useState(true);
   const [search, setSearch] = useState('');
-  const [activeFile, setActiveFile] = useState(null); // لفتح الـ PDF جوه المنصة
+  const [filterType, setFilterType] = useState('all'); // all | folder | file
+  const [activeFile, setActiveFile] = useState(null);
 
   const current = stack[stack.length - 1];
-  const filtered = current.children.filter((item) =>
-    item.name.toLowerCase().includes(search.toLowerCase())
-  );
+
+  const { foldersCount, filesCount, filtered } = useMemo(() => {
+    const fCount = current.children.filter((i) => i.type === 'folder').length;
+    const dCount = current.children.filter((i) => i.type === 'file').length;
+    const list = current.children.filter((item) => {
+      const matchSearch = item.name.toLowerCase().includes(search.toLowerCase());
+      const matchType = filterType === 'all' || item.type === filterType;
+      return matchSearch && matchType;
+    });
+    return { foldersCount: fCount, filesCount: dCount, filtered: list };
+  }, [current, search, filterType]);
 
   const theme = dark
     ? {
-        bg: '#0f172a',
-        header: '#1e293b',
-        card: '#1e293b',
-        cardHover: '#273549',
-        border: '#334155',
+        bg: '#0b1120',
+        surface: '#162032',
+        surfaceHover: '#1e2c45',
+        border: '#24324d',
         text: '#f8fafc',
-        subText: '#94a3b8',
-        accent: '#f59e0b',
-        accentBg: 'rgba(245, 158, 11, 0.15)',
-        btnBg: '#2563eb',
+        subText: '#8ea2c8',
+        pillActiveBg: '#ffffff',
+        pillActiveText: '#0b1120',
+        pillBg: '#162032',
+        accent: '#38bdf8',
+        folderBadge: 'rgba(56, 189, 248, 0.14)',
+        fileBadge: 'rgba(244, 63, 94, 0.14)',
+        arrowBg: '#0f172a',
       }
     : {
         bg: '#f1f5f9',
-        header: '#ffffff',
-        card: '#ffffff',
-        cardHover: '#f8fafc',
+        surface: '#ffffff',
+        surfaceHover: '#f8fafc',
         border: '#e2e8f0',
         text: '#0f172a',
         subText: '#64748b',
-        accent: '#d97706',
-        accentBg: 'rgba(217, 119, 6, 0.12)',
-        btnBg: '#2563eb',
+        pillActiveBg: '#0f172a',
+        pillActiveText: '#ffffff',
+        pillBg: '#ffffff',
+        accent: '#2563eb',
+        folderBadge: 'rgba(37, 99, 235, 0.1)',
+        fileBadge: 'rgba(225, 29, 72, 0.1)',
+        arrowBg: '#f1f5f9',
       };
 
   const navigateTo = (index) => {
     setStack(stack.slice(0, index + 1));
     setSearch('');
+    setFilterType('all');
   };
 
-  // تجهيز رابط العرض الداخلي عشان يشتغل على الموبايل والكمبيوتر جوه المنصة
   const getViewerUrl = (url) => {
     const fullUrl = url.startsWith('http')
       ? url
@@ -157,7 +169,7 @@ export default function Home({ tree }) {
     <>
       <Head>
         <title>Campus Hub | المنصة الدراسية</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
         <link
           href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&display=swap"
           rel="stylesheet"
@@ -165,32 +177,48 @@ export default function Home({ tree }) {
       </Head>
 
       <style jsx global>{`
-        * { box-sizing: border-box; margin: 0; padding: 0; }
+        * {
+          box-sizing: border-box;
+          margin: 0;
+          padding: 0;
+          -webkit-tap-highlight-color: transparent;
+        }
         body {
           background-color: ${theme.bg};
           color: ${theme.text};
           font-family: 'Cairo', sans-serif;
           transition: background-color 0.25s ease, color 0.25s ease;
         }
-        .item-card {
+        .hub-card {
           transition: transform 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
         }
-        .item-card:hover {
+        .hub-card:hover {
           transform: translateY(-2px);
           border-color: ${theme.accent} !important;
-          background-color: ${theme.cardHover} !important;
+          background-color: ${theme.surfaceHover} !important;
+        }
+        .hub-card:active {
+          transform: scale(0.99);
+        }
+        ::-webkit-scrollbar {
+          width: 6px;
+          height: 6px;
+        }
+        ::-webkit-scrollbar-thumb {
+          background: ${theme.border};
+          border-radius: 999px;
         }
       `}</style>
 
-      {/* شاشة عرض المحاضرة جوه المنصة (In-App PDF Viewer) */}
+      {/* شاشة قراءة الـ PDF داخل المنصة */}
       {activeFile && (
         <div
           dir="rtl"
           style={{
             position: 'fixed',
             inset: 0,
-            zIndex: 50,
-            background: '#0f172a',
+            zIndex: 100,
+            background: '#0b1120',
             display: 'flex',
             flexDirection: 'column',
           }}
@@ -198,25 +226,25 @@ export default function Home({ tree }) {
           <div
             style={{
               padding: '12px 16px',
-              background: '#1e293b',
-              borderBottom: '1px solid #334155',
+              background: '#162032',
+              borderBottom: '1px solid #24324d',
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              gap: 10,
+              gap: 12,
             }}
           >
             <button
               onClick={() => setActiveFile(null)}
               style={{
                 padding: '8px 16px',
-                borderRadius: 10,
+                borderRadius: 999,
                 border: 'none',
                 background: '#ef4444',
                 color: '#fff',
                 fontFamily: 'inherit',
                 fontWeight: 700,
-                fontSize: 14,
+                fontSize: 13,
                 cursor: 'pointer',
               }}
             >
@@ -242,12 +270,12 @@ export default function Home({ tree }) {
               target="_blank"
               rel="noreferrer"
               style={{
-                padding: '8px 14px',
-                borderRadius: 10,
-                background: '#2563eb',
-                color: '#fff',
+                padding: '8px 16px',
+                borderRadius: 999,
+                background: '#38bdf8',
+                color: '#0b1120',
                 textDecoration: 'none',
-                fontWeight: 700,
+                fontWeight: 800,
                 fontSize: 13,
                 whiteSpace: 'nowrap',
               }}
@@ -264,24 +292,55 @@ export default function Home({ tree }) {
         </div>
       )}
 
-      <div dir="rtl" style={{ minHeight: '100vh', paddingBottom: 40 }}>
+      <div dir="rtl" style={{ minHeight: '100vh', paddingBottom: 80 }}>
+        {/* الهيدر العلوي بتصميم التطبيق */}
         <header
           style={{
-            background: theme.header,
+            background: dark ? 'rgba(11, 17, 32, 0.88)' : 'rgba(241, 245, 249, 0.9)',
+            backdropFilter: 'blur(12px)',
             borderBottom: `1px solid ${theme.border}`,
-            padding: '16px 20px',
+            padding: '14px 18px',
             position: 'sticky',
             top: 0,
-            zIndex: 10,
+            zIndex: 20,
           }}
         >
-          <div style={{ maxWidth: 760, margin: '0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <h1 style={{ fontSize: 22, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span>🎓</span>
-                <span>Campus Hub</span>
-              </h1>
-              <p style={{ fontSize: 13, color: theme.subText }}>منصة المحاضرات والملخصات الدراسية</p>
+          <div
+            style={{
+              maxWidth: 680,
+              margin: '0 auto',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
+          >
+            <div
+              onClick={() => navigateTo(0)}
+              style={{ display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer' }}
+            >
+              <div
+                style={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: 14,
+                  background: 'linear-gradient(135deg, #2563eb, #38bdf8)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: 20,
+                  boxShadow: '0 4px 14px rgba(56, 189, 248, 0.25)',
+                }}
+              >
+                🎓
+              </div>
+              <div>
+                <h1 style={{ fontSize: 19, fontWeight: 800, letterSpacing: '-0.3px' }}>
+                  Campus Hub
+                </h1>
+                <p style={{ fontSize: 12, color: theme.subText, fontWeight: 600 }}>
+                  منصة المحاضرات والملخصات
+                </p>
+              </div>
             </div>
 
             <button
@@ -290,101 +349,201 @@ export default function Home({ tree }) {
                 padding: '8px 14px',
                 borderRadius: 999,
                 border: `1px solid ${theme.border}`,
-                background: theme.bg,
+                background: theme.surface,
                 color: theme.text,
                 fontFamily: 'inherit',
                 fontWeight: 700,
-                fontSize: 13,
+                fontSize: 12,
                 cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
               }}
             >
-              {dark ? '☀️ الوضع الفاتح' : '🌙 الوضع الليلي'}
+              <span>{dark ? '☀️' : '🌙'}</span>
+              <span>{dark ? 'الوضع الفاتح' : 'الوضع الليلي'}</span>
             </button>
           </div>
         </header>
 
-        <main style={{ maxWidth: 760, margin: '24px auto', padding: '0 16px' }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 16, fontSize: 14, color: theme.subText }}>
-            {stack.map((step, i) => (
-              <span key={i} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        {/* الحاوية الرئيسية */}
+        <main style={{ maxWidth: 680, margin: '20px auto', padding: '0 16px' }}>
+          {/* بانر الترحيب ومؤشر المسار */}
+          <div
+            style={{
+              background: theme.surface,
+              border: `1px solid ${theme.border}`,
+              borderRadius: 20,
+              padding: '18px 20px',
+              marginBottom: 18,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 12,
+              }}
+            >
+              <div>
+                <span style={{ fontSize: 12, color: theme.accent, fontWeight: 700 }}>
+                  المجلد الحالي
+                </span>
+                <h2 style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>{current.name}</h2>
+              </div>
+
+              {stack.length > 1 && (
                 <button
-                  onClick={() => navigateTo(i)}
+                  onClick={() => navigateTo(stack.length - 2)}
                   style={{
-                    background: i === stack.length - 1 ? theme.accentBg : 'transparent',
-                    color: i === stack.length - 1 ? theme.accent : theme.subText,
-                    border: 'none',
-                    padding: '4px 10px',
-                    borderRadius: 8,
+                    padding: '8px 16px',
+                    borderRadius: 999,
+                    border: `1px solid ${theme.border}`,
+                    background: theme.arrowBg,
+                    color: theme.text,
                     fontFamily: 'inherit',
                     fontWeight: 700,
+                    fontSize: 13,
                     cursor: 'pointer',
                   }}
                 >
-                  {step.name}
+                  رجوع ↩
                 </button>
-                {i < stack.length - 1 && <span>/</span>}
-              </span>
-            ))}
+              )}
+            </div>
+
+            {/* مسار التنقل (Breadcrumbs) */}
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 12,
+                color: theme.subText,
+              }}
+            >
+              {stack.map((step, i) => (
+                <span key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    onClick={() => navigateTo(i)}
+                    style={{
+                      background: i === stack.length - 1 ? theme.folderBadge : 'transparent',
+                      color: i === stack.length - 1 ? theme.accent : theme.subText,
+                      border: 'none',
+                      padding: '3px 10px',
+                      borderRadius: 999,
+                      fontFamily: 'inherit',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {step.name}
+                  </button>
+                  {i < stack.length - 1 && <span>/</span>}
+                </span>
+              ))}
+            </div>
           </div>
 
-          <div style={{ display: 'flex', gap: 10, marginBottom: 20 }}>
+          {/* أزرار الكبسولة للفلترة (الكل / المجلدات / المحاضرات) */}
+          <div
+            style={{
+              display: 'flex',
+              gap: 8,
+              marginBottom: 14,
+              overflowX: 'auto',
+              paddingBottom: 4,
+            }}
+          >
+            {[
+              { id: 'all', label: `الكل (${current.children.length})` },
+              { id: 'folder', label: `المجلدات (${foldersCount})` },
+              { id: 'file', label: `الملفات (${filesCount})` },
+            ].map((tab) => {
+              const active = filterType === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setFilterType(tab.id)}
+                  style={{
+                    padding: '8px 18px',
+                    borderRadius: 999,
+                    border: `1px solid ${active ? theme.pillActiveBg : theme.border}`,
+                    background: active ? theme.pillActiveBg : theme.pillBg,
+                    color: active ? theme.pillActiveText : theme.subText,
+                    fontFamily: 'inherit',
+                    fontWeight: 700,
+                    fontSize: 13,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    transition: 'all 0.2s ease',
+                  }}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* شريط البحث السريع */}
+          <div style={{ marginBottom: 18 }}>
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={`ابحث في ${current.name}...`}
+              placeholder={`🔍 ابحث داخل ${current.name}...`}
               style={{
-                flex: 1,
-                padding: '12px 16px',
-                borderRadius: 12,
+                width: '100%',
+                padding: '13px 18px',
+                borderRadius: 16,
                 border: `1px solid ${theme.border}`,
-                background: theme.card,
+                background: theme.surface,
                 color: theme.text,
                 fontFamily: 'inherit',
-                fontSize: 15,
+                fontSize: 14,
                 outline: 'none',
               }}
             />
-            {stack.length > 1 && (
-              <button
-                onClick={() => navigateTo(stack.length - 2)}
-                style={{
-                  padding: '0 18px',
-                  borderRadius: 12,
-                  border: 'none',
-                  background: theme.btnBg,
-                  color: '#fff',
-                  fontFamily: 'inherit',
-                  fontWeight: 700,
-                  fontSize: 14,
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                رجوع ↩
-              </button>
-            )}
           </div>
 
+          {/* كروت المواد والمحاضرات */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {filtered.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '48px 20px', background: theme.card, borderRadius: 16, border: `1px solid ${theme.border}`, color: theme.subText }}>
-                <p style={{ fontSize: 16, fontWeight: 700 }}>لا توجد ملفات أو مجلدات هنا بعد</p>
+              <div
+                style={{
+                  textAlign: 'center',
+                  padding: '50px 20px',
+                  background: theme.surface,
+                  borderRadius: 20,
+                  border: `1px solid ${theme.border}`,
+                  color: theme.subText,
+                }}
+              >
+                <div style={{ fontSize: 32, marginBottom: 8 }}>📂</div>
+                <p style={{ fontSize: 15, fontWeight: 700, color: theme.text }}>
+                  لا توجد عناصر مطابقة هنا
+                </p>
+                <p style={{ fontSize: 12, marginTop: 4 }}>
+                  تأكد من اكتمال رفع الملفات أو جرّب البحث بكلمة أخرى
+                </p>
               </div>
             ) : (
               filtered.map((item, idx) =>
                 item.type === 'folder' ? (
                   <div
                     key={idx}
-                    className="item-card"
+                    className="hub-card"
                     onClick={() => {
                       setStack([...stack, item]);
                       setSearch('');
+                      setFilterType('all');
                     }}
                     style={{
-                      padding: '16px 20px',
-                      borderRadius: 14,
-                      background: theme.card,
+                      padding: '16px 18px',
+                      borderRadius: 18,
+                      background: theme.surface,
                       border: `1px solid ${theme.border}`,
                       cursor: 'pointer',
                       display: 'flex',
@@ -393,45 +552,109 @@ export default function Home({ tree }) {
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                      <span style={{ width: 42, height: 42, borderRadius: 10, background: theme.accentBg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>
+                      <div
+                        style={{
+                          width: 46,
+                          height: 46,
+                          borderRadius: 14,
+                          background: theme.folderBadge,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: 22,
+                        }}
+                      >
                         📁
-                      </span>
+                      </div>
                       <div>
-                        <div style={{ fontWeight: 700, fontSize: 16 }}>{item.name}</div>
-                        <div style={{ fontSize: 12, color: theme.subText }}>{item.children.length} عناصر</div>
+                        <div style={{ fontWeight: 800, fontSize: 16 }}>{item.name}</div>
+                        <div style={{ fontSize: 12, color: theme.subText, marginTop: 2 }}>
+                          يحتوي على {item.children.length} عناصر
+                        </div>
                       </div>
                     </div>
-                    <span style={{ width: 32, height: 32, borderRadius: '50%', background: theme.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, color: theme.subText }}>
+
+                    <div
+                      style={{
+                        width: 36,
+                        height: 36,
+                        borderRadius: '50%',
+                        background: theme.arrowBg,
+                        border: `1px solid ${theme.border}`,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 13,
+                        color: theme.subText,
+                      }}
+                    >
                       ❮
-                    </span>
+                    </div>
                   </div>
                 ) : (
                   <div
                     key={idx}
-                    className="item-card"
+                    className="hub-card"
                     onClick={() => setActiveFile(item)}
                     style={{
-                      padding: '16px 20px',
-                      borderRadius: 14,
-                      background: theme.card,
+                      padding: '16px 18px',
+                      borderRadius: 18,
+                      background: theme.surface,
                       border: `1px solid ${theme.border}`,
                       cursor: 'pointer',
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
+                      gap: 12,
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                      <span style={{ width: 42, height: 42, borderRadius: 10, background: 'rgba(239, 68, 68, 0.14)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+                      <div
+                        style={{
+                          width: 46,
+                          height: 46,
+                          borderRadius: 14,
+                          background: theme.fileBadge,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: 22,
+                          flexShrink: 0,
+                        }}
+                      >
                         📄
-                      </span>
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: 15 }}>{item.name}</div>
-                        <div style={{ fontSize: 12, color: theme.subText }}>اضغط للقراءة داخل المنصة</div>
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontWeight: 700,
+                            fontSize: 15,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {item.name}
+                        </div>
+                        <div style={{ fontSize: 12, color: theme.subText, marginTop: 2 }}>
+                          اضغط للمعاينة والقراءة داخل المنصة
+                        </div>
                       </div>
                     </div>
-                    <span style={{ padding: '6px 14px', borderRadius: 8, background: theme.accentBg, color: theme.accent, fontWeight: 700, fontSize: 13 }}>
-                      عرض 📖
+
+                    <span
+                      style={{
+                        padding: '7px 14px',
+                        borderRadius: 999,
+                        background: theme.folderBadge,
+                        color: theme.accent,
+                        fontWeight: 800,
+                        fontSize: 12,
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
+                      }}
+                    >
+                      قراءة 📖
                     </span>
                   </div>
                 )
