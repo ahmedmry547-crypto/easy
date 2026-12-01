@@ -124,6 +124,7 @@ const AI_ACTION_LABELS = {
   explain: 'شرح مبسط',
   quiz: 'كويز سريع',
   exam: 'امتحان متوقع',
+  custom: 'سؤال مخصص',
 };
 
 const AI_KIND_TAGS = {
@@ -131,6 +132,7 @@ const AI_KIND_TAGS = {
   explain: { tag: 'شرح', icon: '💡', color: '#fbbf24' },
   quiz: { tag: 'كويز', icon: '❓', color: '#c084fc' },
   exam: { tag: 'امتحان', icon: '📝', color: '#fb7185' },
+  custom: { tag: 'سؤال', icon: '💬', color: '#a78bfa' },
 };
 
 const ALLOWED_UPLOAD_EXT = /\.(pdf|txt|mp3|wav|m4a|ogg|png|jpe?g|webp|mp4|webm|mkv)$/i;
@@ -1187,18 +1189,24 @@ export default function Home() {
       const lectureName = aiSelectedLecture?.name || 'محاضرة';
       const kindInfo = AI_KIND_TAGS[aiResultAction] || { tag: label, icon: '🤖', color: '#38bdf8' };
       const savedAt = Date.now();
-      const title = `${lectureName.replace(/\.pdf$/i, '')} — ${label}`;
+      const shortQ =
+        aiResultAction === 'custom' && aiCustomQuestion.trim()
+          ? aiCustomQuestion.trim().slice(0, 40)
+          : label;
+      const title = `${lectureName.replace(/\.pdf$/i, '')} — ${shortQ}`;
 
-      const header = [
+      const headerLines = [
         'دفتري | المنصة الدراسية',
         '========================================',
         `المحاضرة: ${lectureName}`,
         `النوع: ${label}`,
-        `التاريخ: ${getTodayKey()}`,
-        '========================================',
-        '',
-      ].join('\r\n');
+      ];
+      if (aiResultAction === 'custom' && aiCustomQuestion.trim()) {
+        headerLines.push(`السؤال: ${aiCustomQuestion.trim()}`);
+      }
+      headerLines.push(`التاريخ: ${getTodayKey()}`, '========================================', '');
 
+      const header = headerLines.join('\r\n');
       const body = aiResponse.replace(/\r?\n/g, '\r\n');
       const blob = new Blob(['\uFEFF' + header + body + '\r\n'], {
         type: 'text/plain;charset=utf-8',
