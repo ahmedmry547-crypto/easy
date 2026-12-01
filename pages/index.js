@@ -3,6 +3,9 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 
 const DB_NAME = 'DaftaryOfflineDB';
 const DB_VERSION = 1;
+const AI_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbxCgKdG3KYUT0XJ_iSq44sR9n-mrwAljzhDa650EMXSalRcEXIjSmMgKHFaFqPGmT-XIg/exec';
+const DAILY_AI_LIMIT = 5;
 
 function openDB() {
   return new Promise((resolve, reject) => {
@@ -59,6 +62,61 @@ function sortTree(nodes) {
   return nodes;
 }
 
+function flattenPdfFiles(nodes, pathPrefix = '') {
+  let list = [];
+  for (const node of nodes || []) {
+    if (node.type === 'folder') {
+      const nextPath = pathPrefix ? `${pathPrefix} / ${node.name}` : node.name;
+      list = list.concat(flattenPdfFiles(node.children || [], nextPath));
+    } else if (node.type === 'file' && node.name?.toLowerCase().endsWith('.pdf')) {
+      list.push({ ...node, folderPath: pathPrefix || 'الرئيسية' });
+    }
+  }
+  return list;
+}
+
+async function ensurePdfJsLoaded() {
+  if (!window.pdfjsLib) {
+    await new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      script.onload = resolve;
+      script.onerror = reject;
+      document.head.appendChild(script);
+    });
+  }
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+}
+
+async function extractTextFromPdfBlob(blob) {
+  await ensurePdfJsLoaded();
+  const arrayBuffer = await blob.arrayBuffer();
+  const pdf = await window.pdfjsLib.getDocument({
+    data: arrayBuffer,
+    cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
+    cMapPacked: true,
+    standardFontDataUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/',
+    disableFontFace: true,
+    useSystemFonts: false,
+  }).promise;
+
+  let fullText = '';
+  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+    const page = await pdf.getPage(pageNum);
+    const content = await page.getTextContent();
+    const pageStr = content.items.map((item) => item.str).join(' ');
+    fullText += `\n--- صفحة ${pageNum} ---\n${pageStr}`;
+    if (fullText.length > 35000) break;
+  }
+  return fullText.trim();
+}
+
+function getTodayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function getFileIcon(name = '') {
   const lower = name.toLowerCase();
   if (lower.endsWith('.pdf')) return { icon: '📕', label: 'ملف PDF', color: '#fb7185' };
@@ -89,14 +147,6 @@ const MAX_ZOOM = 4;
 const TOP_GAP = 12;
 const clampZoom = (z) => Math.min(Math.max(z, MIN_ZOOM), MAX_ZOOM);
 
-/*
-  عارض PDF أوفلاين.
-  التكبير هنا بيتم بـ CSS transform مباشرة على الـ DOM (من غير ما React يعيد الرسم)
-  وبيثبّت النقطة اللي بين صباعينك تحت إيدك، فالحركة بتبقى ناعمة ومش بتقفز.
-  - قرصة بصباعين: تكبير/تصغير + تحريك
-  - لمستين سريعتين: تكبير ×2.2 / رجوع للأصل
-  - أزرار + و − في الشريط تحت
-*/
 function OfflinePdfCanvasViewer({ blob }) {
   const scrollRef = useRef(null);
   const sizerRef = useRef(null);
@@ -169,7 +219,6 @@ function OfflinePdfCanvasViewer({ blob }) {
     zoomAt(zoomRef.current * factor, el.clientWidth / 2, el.clientHeight / 2);
   };
 
-  // رسم الصفحات
   useEffect(() => {
     let cancelled = false;
     zoomRef.current = 1;
@@ -178,17 +227,7 @@ function OfflinePdfCanvasViewer({ blob }) {
 
     async function renderPdf() {
       try {
-        if (!window.pdfjsLib) {
-          await new Promise((resolve, reject) => {
-            const script = document.createElement('script');
-            script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-            script.onload = resolve;
-            script.onerror = reject;
-            document.head.appendChild(script);
-          });
-        }
-        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        await ensurePdfJsLoaded();
 
         const arrayBuffer = await blob.arrayBuffer();
         const pdf = await window.pdfjsLib.getDocument({
@@ -209,7 +248,6 @@ function OfflinePdfCanvasViewer({ blob }) {
         const desiredWidth = Math.min(scrollRef.current.clientWidth - 24, 800);
         baseWidthRef.current = desiredWidth;
 
-        // دقة عالية بحد أقصى عشان الذاكرة، بتخلي الخط العربي واضح عند التكبير
         const renderMultiplier = Math.min(Math.max(window.devicePixelRatio || 2, 2) * 1.5, 3.5);
 
         for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
@@ -250,7 +288,6 @@ function OfflinePdfCanvasViewer({ blob }) {
     };
   }, [blob]);
 
-  // اللمس: قرصة + لمستين سريعتين
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -310,7 +347,6 @@ function OfflinePdfCanvasViewer({ blob }) {
       if (pinch && e.touches.length < 2) {
         pinch = null;
         tap.moved = true;
-        // لو قريب من 100% يرجع للأصل بشكل نظيف
         if (zoomRef.current < 1.04) zoomAt(1, el.clientWidth / 2, el.clientHeight / 2);
         refreshUi();
         return;
@@ -343,7 +379,6 @@ function OfflinePdfCanvasViewer({ blob }) {
 
   return (
     <div className="pdf-wrap">
-      {/* dir=ltr عشان scrollLeft يشتغل صح داخل صفحة RTL */}
       <div ref={scrollRef} dir="ltr" className="pdf-scroll">
         {status && <p className="pdf-status">{status}</p>}
         <div ref={sizerRef} className="pdf-sizer">
@@ -367,7 +402,10 @@ function OfflinePdfCanvasViewer({ blob }) {
           >
             −
           </button>
-          <button className="zoom-label" onClick={() => zoomAt(1, scrollRef.current.clientWidth / 2, scrollRef.current.clientHeight / 2)}>
+          <button
+            className="zoom-label"
+            onClick={() => zoomAt(1, scrollRef.current.clientWidth / 2, scrollRef.current.clientHeight / 2)}
+          >
             {Math.round(zoomLabel * 100)}%
           </button>
           <button
@@ -408,6 +446,19 @@ export default function Home() {
   const [showNewFolderInput, setShowNewFolderInput] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [toast, setToast] = useState(null);
+
+  // حالات قسم الذكاء الاصطناعي
+  const [aiSourceTab, setAiSourceTab] = useState('drive');
+  const [aiSelectedLecture, setAiSelectedLecture] = useState(null);
+  const [aiExtractedText, setAiExtractedText] = useState('');
+  const [aiExtracting, setAiExtracting] = useState(false);
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiActiveAction, setAiActiveAction] = useState('');
+  const [aiResponse, setAiResponse] = useState('');
+  const [aiWasCached, setAiWasCached] = useState(false);
+  const [aiCustomQuestion, setAiCustomQuestion] = useState('');
+  const [aiUsedToday, setAiUsedToday] = useState(0);
+  const [aiSearch, setAiSearch] = useState('');
 
   const fileInputRef = useRef(null);
 
@@ -462,7 +513,6 @@ export default function Home() {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
-    // يطلب من المتصفح عدم مسح الملفات المحفوظة عند امتلاء الذاكرة
     if (navigator.storage && navigator.storage.persist) {
       navigator.storage.persist().catch(() => {});
     }
@@ -475,6 +525,12 @@ export default function Home() {
     try {
       const savedTheme = localStorage.getItem('daftary_theme');
       if (savedTheme) setDark(savedTheme === 'dark');
+
+      const usageRaw = localStorage.getItem('daftary_ai_usage');
+      if (usageRaw) {
+        const parsed = JSON.parse(usageRaw);
+        if (parsed.date === getTodayKey()) setAiUsedToday(parsed.count || 0);
+      }
     } catch (e) {}
 
     loadOfflineVault();
@@ -596,7 +652,6 @@ export default function Home() {
     showToast(`✅ تم حفظ مجلد "${folderItem.name}" (${count} ملفات) في التنزيلات!`, 'success');
   };
 
-  // رفع ملفات من الجهاز إلى المجلد الحالي في قسم التنزيلات
   const handleUploadFiles = async (e) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
@@ -682,7 +737,6 @@ export default function Home() {
     showToast('🗑️ تم حذف الملف من التنزيلات');
   };
 
-  // حذف المجلد مع كل المجلدات الفرعية وملفاتها
   const handleDeleteOfflineFolder = async (folderId) => {
     const ids = [folderId];
     for (let i = 0; i < ids.length; i++) {
@@ -697,6 +751,148 @@ export default function Home() {
     await loadOfflineVault();
     showToast('🗑️ تم حذف المجلد ومحتوياته');
   };
+
+  // ===== دوال قسم الذكاء الاصطناعي =====
+  const allDrivePdfs = useMemo(() => flattenPdfFiles(tree), [tree]);
+  const allOfflinePdfs = useMemo(
+    () => savedFiles.filter((f) => f.name?.toLowerCase().endsWith('.pdf') || f.mimeType === 'application/pdf'),
+    [savedFiles]
+  );
+
+  const handleSelectLectureForAi = async (item) => {
+    setActiveTab('ai');
+    setAiSelectedLecture(item);
+    setAiExtractedText('');
+    setAiResponse('');
+    setAiWasCached(false);
+    setAiExtracting(true);
+
+    try {
+      const localMatch = item.blob ? item : savedFiles.find((f) => f.id === item.id);
+      let pdfBlob = localMatch?.blob || null;
+
+      if (!pdfBlob) {
+        if (!item.id || scriptUrls.length === 0) {
+          throw new Error('تأكد من الاتصال بالإنترنت لقراءة المحاضرة');
+        }
+        const apiUrl = `${scriptUrls[0]}?fileId=${encodeURIComponent(item.id)}`;
+        const res = await fetch(apiUrl, { redirect: 'follow' });
+        const data = await res.json();
+        if (data.error || !data.base64) throw new Error('تعذر سحب ملف المحاضرة');
+
+        const byteChars = atob(data.base64);
+        const byteNumbers = new Array(byteChars.length);
+        for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
+        pdfBlob = new Blob([new Uint8Array(byteNumbers)], { type: 'application/pdf' });
+      }
+
+      const text = await extractTextFromPdfBlob(pdfBlob);
+      if (!text || text.length < 25) {
+        showToast('⚠️ الملف عبارة عن صور سكان فقط وليس نصاً قابلاً للقراءة', 'warn');
+        setAiExtractedText('');
+      } else {
+        setAiExtractedText(text);
+        showToast('✅ المحاضرة جاهزة للمساعد الذكي!', 'success');
+      }
+    } catch (err) {
+      showToast('❌ ' + (err.message || 'تعذر قراءة محتوى المحاضرة'), 'warn');
+    } finally {
+      setAiExtracting(false);
+    }
+  };
+
+  const incrementDailyUsage = () => {
+    const today = getTodayKey();
+    let currentCount = 0;
+    try {
+      const raw = localStorage.getItem('daftary_ai_usage');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed.date === today) currentCount = parsed.count || 0;
+      }
+      const nextCount = currentCount + 1;
+      localStorage.setItem('daftary_ai_usage', JSON.stringify({ date: today, count: nextCount }));
+      setAiUsedToday(nextCount);
+    } catch (e) {
+      setAiUsedToday((c) => c + 1);
+    }
+  };
+
+  const handleRunAiAction = async (action) => {
+    if (!aiSelectedLecture || !aiExtractedText) {
+      showToast('⚠️ اختر محاضرة PDF قابلة للقراءة أولاً', 'warn');
+      return;
+    }
+    if (aiGenerating) return;
+
+    if (action === 'custom') {
+      if (!aiCustomQuestion.trim()) {
+        showToast('⚠️ اكتب سؤالك أولاً', 'warn');
+        return;
+      }
+      if (aiUsedToday >= DAILY_AI_LIMIT) {
+        showToast('⚠️ خلّصت الـ 5 أسئلة المخصصة النهاردة — استخدم زرار النسخ لـ ChatGPT أو Gemini', 'warn');
+        return;
+      }
+    }
+
+    setAiGenerating(true);
+    setAiActiveAction(action);
+    setAiResponse('');
+    setAiWasCached(false);
+
+    try {
+      const res = await fetch(AI_SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action,
+          lectureId: aiSelectedLecture.id || aiSelectedLecture.name,
+          lectureName: aiSelectedLecture.name,
+          text: aiExtractedText,
+          question: action === 'custom' ? aiCustomQuestion.trim() : '',
+        }),
+      });
+      const data = await res.json();
+      if (!data.ok || !data.result) {
+        throw new Error(data.error || 'حدث خطأ أثناء الاتصال بالذكاء الاصطناعي');
+      }
+
+      setAiResponse(data.result);
+      setAiWasCached(Boolean(data.cached));
+      if (action === 'custom') {
+        incrementDailyUsage();
+      }
+    } catch (err) {
+      showToast('❌ ' + (err.message || 'تعذر الحصول على رد، جرب النسخ إلى ChatGPT أو Gemini'), 'warn');
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
+  const handleOpenExternalAi = async (target) => {
+    const qPart = aiCustomQuestion.trim()
+      ? `\n\nسؤالي عن المحاضرة:\n${aiCustomQuestion.trim()}`
+      : '\n\nاشرحلي المحاضرة دي ولخّص أهم نقاطها وجاوب على أسئلتي:';
+    const payload = `عنوان المحاضرة: ${aiSelectedLecture?.name || ''}${qPart}\n\nمحتوى المحاضرة:\n${(
+      aiExtractedText || ''
+    ).slice(0, 24000)}`;
+
+    try {
+      await navigator.clipboard.writeText(payload);
+      showToast(
+        `📋 تم نسخ المحاضرة! اعمل لصق (Paste) داخل ${target === 'chatgpt' ? 'ChatGPT' : 'Gemini'}`,
+        'success'
+      );
+    } catch (e) {
+      showToast('⚠️ افتح الموقع واعمل لصق للنص', 'warn');
+    }
+
+    const url = target === 'chatgpt' ? 'https://chatgpt.com/' : 'https://gemini.google.com/app';
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const remainingQuestions = Math.max(0, DAILY_AI_LIMIT - aiUsedToday);
 
   const current = stack[stack.length - 1] || { name: 'الرئيسية', children: [] };
 
@@ -742,7 +938,6 @@ export default function Home() {
   const histDepthRef = useRef(0);
   const ignorePopRef = useRef(false);
 
-  // أحدث قيم للـ state عشان الـ listener ميشتغلش بقيم قديمة
   navRef.current = {
     activeFile,
     activeTab,
@@ -752,27 +947,23 @@ export default function Home() {
     closeViewer,
   };
 
-  // "عمق" التنقل الحالي: كل خطوة للأمام = مدخل في history
   const navDepth =
     (stack.length - 1) +
-    (activeTab === 'downloads' ? 1 + offlinePath.length : 0) +
+    (activeTab === 'downloads' ? 1 + offlinePath.length : activeTab === 'ai' ? 1 : 0) +
     (activeFile ? 1 : 0);
 
-  // مزامنة history مع العمق
   useEffect(() => {
     const diff = navDepth - histDepthRef.current;
     if (diff > 0) {
       for (let i = 0; i < diff; i++) window.history.pushState({ daftary: true }, '');
       histDepthRef.current = navDepth;
     } else if (diff < 0) {
-      // رجعت بزرار جوه التطبيق → نرجّع history بنفس العدد من غير ما نكرر الخطوة
       ignorePopRef.current = true;
       histDepthRef.current = navDepth;
       window.history.go(diff);
     }
   }, [navDepth]);
 
-  // لما المستخدم يضغط زرار الرجوع بتاع الجهاز
   useEffect(() => {
     const onPop = () => {
       if (ignorePopRef.current) {
@@ -784,6 +975,8 @@ export default function Home() {
       const s = navRef.current;
       if (s.activeFile) {
         s.closeViewer();
+      } else if (s.activeTab === 'ai') {
+        setActiveTab('drive');
       } else if (s.activeTab === 'downloads') {
         if (s.currentOfflineFolder !== 'root') {
           const cur = s.savedFolders.find((f) => f.id === s.currentOfflineFolder);
@@ -810,6 +1003,10 @@ export default function Home() {
     activeFile?.isLocal && (lowerName.match(/\.(jpg|jpeg|png|webp)$/) || mime.startsWith('image/'));
   const isLocalVideo =
     activeFile?.isLocal && (lowerName.match(/\.(mp4|mkv|webm)$/) || mime.startsWith('video/'));
+
+  const aiCandidates = (aiSourceTab === 'drive' ? allDrivePdfs : allOfflinePdfs).filter((f) =>
+    f.name.toLowerCase().includes(aiSearch.toLowerCase())
+  );
 
   return (
     <>
@@ -1289,31 +1486,19 @@ export default function Home() {
           max-width: 55%;
         }
 
-        /* Bottom nav */
-        .bottom-nav {
-          position: fixed;
-          bottom: 14px;
-          left: 50%;
-          transform: translateX(-50%);
-          width: min(420px, calc(100vw - 28px));
-          z-index: 40;
+        /* AI Section Styles */
+        .ai-actions-grid {
           display: grid;
           grid-template-columns: 1fr 1fr;
-          gap: 6px;
-          padding: 6px;
-          border-radius: 24px;
-          background: var(--nav-bg);
-          backdrop-filter: blur(18px);
-          -webkit-backdrop-filter: blur(18px);
-          border: 1px solid var(--border);
-          box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4);
+          gap: 9px;
+          margin-top: 12px;
         }
-        .nav-btn {
-          padding: 11px 10px;
-          border-radius: 19px;
-          border: none;
-          background: transparent;
-          color: var(--sub);
+        .ai-action-btn {
+          padding: 12px 10px;
+          border-radius: 16px;
+          border: 1px solid var(--border);
+          background: var(--surface);
+          color: var(--text);
           font-weight: 800;
           font-size: 13px;
           cursor: pointer;
@@ -1323,6 +1508,92 @@ export default function Home() {
           gap: 7px;
           transition: all 0.2s ease;
         }
+        .ai-action-btn:hover:not(:disabled) {
+          border-color: var(--accent);
+          background: var(--surface-hover);
+        }
+        .ai-action-btn.active {
+          background: var(--grad);
+          color: #fff;
+          border-color: transparent;
+          box-shadow: 0 8px 20px rgba(124, 58, 237, 0.35);
+        }
+        .ai-action-btn:disabled {
+          opacity: 0.55;
+          cursor: not-allowed;
+        }
+        .ai-box {
+          padding: 16px;
+          margin-bottom: 14px;
+        }
+        .ai-textarea {
+          width: 100%;
+          min-height: 76px;
+          padding: 12px 14px;
+          border-radius: 15px;
+          border: 1px solid var(--border);
+          background: var(--surface);
+          color: var(--text);
+          font-family: inherit;
+          font-size: 13.5px;
+          resize: vertical;
+          outline: none;
+          margin-top: 10px;
+        }
+        .ai-textarea:focus {
+          border-color: var(--accent);
+          box-shadow: 0 0 0 4px var(--accent-soft);
+        }
+        .ai-result-card {
+          padding: 18px;
+          margin-bottom: 14px;
+          line-height: 1.85;
+          font-size: 14.5px;
+          white-space: pre-wrap;
+          word-break: break-word;
+        }
+        .ext-ai-grid {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 8px;
+          margin-top: 10px;
+        }
+
+        /* Bottom nav */
+        .bottom-nav {
+          position: fixed;
+          bottom: 14px;
+          left: 50%;
+          transform: translateX(-50%);
+          width: min(500px, calc(100vw - 24px));
+          z-index: 40;
+          display: grid;
+          grid-template-columns: 1fr 1fr 1fr;
+          gap: 5px;
+          padding: 6px;
+          border-radius: 24px;
+          background: var(--nav-bg);
+          backdrop-filter: blur(18px);
+          -webkit-backdrop-filter: blur(18px);
+          border: 1px solid var(--border);
+          box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4);
+        }
+        .nav-btn {
+          padding: 10px 6px;
+          border-radius: 19px;
+          border: none;
+          background: transparent;
+          color: var(--sub);
+          font-weight: 800;
+          font-size: 12px;
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 5px;
+          transition: all 0.2s ease;
+          white-space: nowrap;
+        }
         .nav-btn.active {
           background: var(--grad);
           color: #fff;
@@ -1330,9 +1601,9 @@ export default function Home() {
         }
         .nav-count {
           background: rgba(255, 255, 255, 0.25);
-          padding: 0 8px;
+          padding: 0 7px;
           border-radius: 999px;
-          font-size: 11px;
+          font-size: 10.5px;
         }
         .nav-btn:not(.active) .nav-count {
           background: var(--accent-soft);
@@ -1725,6 +1996,7 @@ export default function Home() {
                     const meta = getFileIcon(item.name);
                     const isSaved = savedIdsSet.has(item.id);
                     const isBusy = downloadingIds[item.id];
+                    const isPdf = item.name?.toLowerCase().endsWith('.pdf');
 
                     return (
                       <div key={idx} className={`item animate-item ${isSaved ? 'saved' : ''}`}>
@@ -1738,24 +2010,38 @@ export default function Home() {
                           </div>
                         </div>
 
-                        <button
-                          className={`pill-btn ${isSaved ? 'ok' : 'soft'}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (isSaved) setActiveTab('downloads');
-                            else saveSingleFileOffline(item);
-                          }}
-                          disabled={isBusy}
-                        >
-                          {isBusy ? '⏳...' : isSaved ? 'محفوظ ✓' : 'تنزيل 📥'}
-                        </button>
+                        <div className="item-actions">
+                          {isPdf && (
+                            <button
+                              className="pill-btn soft"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSelectLectureForAi(item);
+                              }}
+                              title="اسأل الذكاء الاصطناعي"
+                            >
+                              🤖
+                            </button>
+                          )}
+                          <button
+                            className={`pill-btn ${isSaved ? 'ok' : 'soft'}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (isSaved) setActiveTab('downloads');
+                              else saveSingleFileOffline(item);
+                            }}
+                            disabled={isBusy}
+                          >
+                            {isBusy ? '⏳...' : isSaved ? 'محفوظ ✓' : 'تنزيل 📥'}
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
                 </div>
               )}
             </>
-          ) : (
+          ) : activeTab === 'downloads' ? (
             <div className="animate-item">
               <div className="card hero">
                 <div className="hero-top">
@@ -1889,6 +2175,8 @@ export default function Home() {
                   {visibleOfflineFiles.map((fileObj) => {
                     const meta = getFileIcon(fileObj.name);
                     const sizeMB = fileObj.size ? (fileObj.size / (1024 * 1024)).toFixed(1) + ' MB' : '';
+                    const isPdf =
+                      fileObj.name?.toLowerCase().endsWith('.pdf') || fileObj.mimeType === 'application/pdf';
                     return (
                       <div key={fileObj.id} className="item item-col animate-item">
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
@@ -1906,6 +2194,15 @@ export default function Home() {
                           </div>
 
                           <div className="item-actions">
+                            {isPdf && (
+                              <button
+                                className="pill-btn soft"
+                                onClick={() => handleSelectLectureForAi(fileObj)}
+                                title="اسأل الذكاء الاصطناعي"
+                              >
+                                🤖
+                              </button>
+                            )}
                             <button className="pill-btn soft" onClick={() => handleOpenFile(fileObj, true)}>
                               فتح 📖
                             </button>
@@ -1942,6 +2239,268 @@ export default function Home() {
                 </div>
               )}
             </div>
+          ) : (
+            <div className="animate-item">
+              <div className="card hero">
+                <div className="hero-top">
+                  <div>
+                    <span className="eyebrow">🤖 مساعد المذاكرة الذكي</span>
+                    <h2>{aiSelectedLecture ? aiSelectedLecture.name : 'اختر محاضرة PDF للبدء'}</h2>
+                  </div>
+                  {aiSelectedLecture && (
+                    <button
+                      className="pill-btn"
+                      onClick={() => {
+                        setAiSelectedLecture(null);
+                        setAiExtractedText('');
+                        setAiResponse('');
+                      }}
+                    >
+                      تغيير المحاضرة ↩
+                    </button>
+                  )}
+                </div>
+
+                {!aiSelectedLecture ? (
+                  <p style={{ fontSize: 12.5, color: 'var(--sub)', lineHeight: 1.7 }}>
+                    اختر أي محاضرة PDF من <strong>مواد الدرايف</strong> أو من <strong>قسم التنزيلات</strong> لعمل
+                    ملخص أو شرح أو كويز أو امتحان متوقع عليها فوراً.
+                  </p>
+                ) : aiExtracting ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, fontWeight: 700 }}>
+                    <span className="spin-icon">⏳</span>
+                    <span>جاري استخراج نص المحاضرة من الـ PDF...</span>
+                  </div>
+                ) : aiExtractedText ? (
+                  <span className="badge" style={{ background: 'var(--ok-soft)', color: 'var(--ok)' }}>
+                    ✅ تم قراءة {aiExtractedText.length.toLocaleString('ar-EG')} حرف من المحاضرة
+                  </span>
+                ) : (
+                  <span className="badge" style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}>
+                    ⚠️ تعذر استخراج نص من هذا الملف
+                  </span>
+                )}
+              </div>
+
+              {!aiSelectedLecture ? (
+                <>
+                  <div className="chips">
+                    <button
+                      className={`chip ${aiSourceTab === 'drive' ? 'active' : ''}`}
+                      onClick={() => setAiSourceTab('drive')}
+                    >
+                      ☁️ محاضرات الدرايف ({allDrivePdfs.length})
+                    </button>
+                    <button
+                      className={`chip ${aiSourceTab === 'downloads' ? 'active' : ''}`}
+                      onClick={() => setAiSourceTab('downloads')}
+                    >
+                      📥 قسم التنزيلات ({allOfflinePdfs.length})
+                    </button>
+                  </div>
+
+                  <input
+                    type="text"
+                    className="search"
+                    value={aiSearch}
+                    onChange={(e) => setAiSearch(e.target.value)}
+                    placeholder="🔍 ابحث باسم المحاضرة..."
+                  />
+
+                  {aiCandidates.length === 0 ? (
+                    <div className="card empty">
+                      <div className="big">📕</div>
+                      <p className="t">لا توجد ملفات PDF متاحة هنا</p>
+                      <p style={{ fontSize: 12.5 }}>
+                        {aiSourceTab === 'downloads'
+                          ? 'نزّل أو ارفع ملف PDF في قسم التنزيلات ليظهر هنا'
+                          : 'تأكد من اتصال الإنترنت لتحميل قائمة محاضرات الدرايف'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="list">
+                      {aiCandidates.map((item, idx) => (
+                        <div
+                          key={item.id || idx}
+                          className="item animate-item"
+                          onClick={() => handleSelectLectureForAi(item)}
+                        >
+                          <div className="item-main">
+                            <div className="icon-box" style={{ background: 'rgba(251, 113, 133, 0.15)' }}>
+                              📕
+                            </div>
+                            <div style={{ minWidth: 0 }}>
+                              <div className="item-title">{item.name}</div>
+                              <div className="item-sub">
+                                {item.folderPath || (item.uploaded ? 'مرفوع من جهازك' : 'محفوظ أوفلاين')}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="pill-btn soft">اختيار 🤖</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {/* الـ 4 أزرار الجاهزة المحفوظة في الشيت */}
+                  <div className="card ai-box">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span className="eyebrow">⚡ أوامر جاهزة للمحاضرة</span>
+                      <span style={{ fontSize: 11, color: 'var(--sub)', fontWeight: 700 }}>
+                        تُحفظ للدفعة تلقائياً
+                      </span>
+                    </div>
+
+                    <div className="ai-actions-grid">
+                      {[
+                        { id: 'summary', icon: '📝', label: 'ملخص شامل' },
+                        { id: 'explain', icon: '💡', label: 'شرح مبسط' },
+                        { id: 'quiz', icon: '❓', label: 'كويز سريع' },
+                        { id: 'exam', icon: '📋', label: 'امتحان متوقع' },
+                      ].map((btn) => (
+                        <button
+                          key={btn.id}
+                          className={`ai-action-btn ${aiActiveAction === btn.id ? 'active' : ''}`}
+                          onClick={() => handleRunAiAction(btn.id)}
+                          disabled={aiExtracting || aiGenerating || !aiExtractedText}
+                        >
+                          <span>{btn.icon}</span>
+                          <span>{btn.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* الأسئلة المخصصة بحد يومي 5 أسئلة */}
+                  <div className="card ai-box">
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span className="eyebrow">💬 اسأل سؤالاً مخصصاً في المحاضرة</span>
+                      <span
+                        className="badge"
+                        style={{
+                          background: remainingQuestions > 0 ? 'var(--accent-soft)' : 'var(--danger-soft)',
+                          color: remainingQuestions > 0 ? 'var(--accent)' : 'var(--danger)',
+                        }}
+                      >
+                        متبقي {remainingQuestions} من {DAILY_AI_LIMIT} أسئلة اليوم
+                      </span>
+                    </div>
+
+                    <textarea
+                      className="ai-textarea"
+                      value={aiCustomQuestion}
+                      onChange={(e) => setAiCustomQuestion(e.target.value)}
+                      placeholder="اكتب سؤالك هنا (مثلاً: اشرحلي الجزئية بتاعة كذا أو قارن بين كذا وكذا)..."
+                      disabled={aiExtracting || aiGenerating || !aiExtractedText}
+                    />
+
+                    <div style={{ marginTop: 10 }}>
+                      <button
+                        className="cta primary"
+                        style={{ width: '100%' }}
+                        onClick={() => handleRunAiAction('custom')}
+                        disabled={
+                          aiExtracting ||
+                          aiGenerating ||
+                          !aiExtractedText ||
+                          remainingQuestions <= 0 ||
+                          !aiCustomQuestion.trim()
+                        }
+                      >
+                        {aiGenerating && aiActiveAction === 'custom' ? (
+                          <>
+                            <span className="spin-icon">⏳</span> جاري تجهيز الإجابة...
+                          </>
+                        ) : remainingQuestions <= 0 ? (
+                          'انتهت أسئلتك الـ 5 اليوم — كمل بالأسفل 👇'
+                        ) : (
+                          'إرسال السؤال ✨'
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* زرار النسخ السريع لـ ChatGPT و Gemini */}
+                  <div className="card ai-box">
+                    <span className="eyebrow">🚀 متابعة بلا حدود خارج التطبيق</span>
+                    <p style={{ fontSize: 12, color: 'var(--sub)', marginTop: 4 }}>
+                      ينسخ نص المحاضرة وسؤالك تلقائياً ويفتحلك الموقع مباشرة:
+                    </p>
+                    <div className="ext-ai-grid">
+                      <button
+                        className="cta secondary"
+                        onClick={() => handleOpenExternalAi('chatgpt')}
+                        disabled={!aiExtractedText}
+                      >
+                        📋 نسخ وفتح ChatGPT
+                      </button>
+                      <button
+                        className="cta secondary"
+                        onClick={() => handleOpenExternalAi('gemini')}
+                        disabled={!aiExtractedText}
+                      >
+                        ✨ نسخ وفتح Gemini
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* عرض نتيجة الذكاء الاصطناعي */}
+                  {aiGenerating && (
+                    <div className="card empty">
+                      <div className="big spin-icon">🤖</div>
+                      <p className="t">المساعد الذكي يقرأ المحاضرة ويجهز الرد...</p>
+                    </div>
+                  )}
+
+                  {!aiGenerating && aiResponse && (
+                    <div className="card ai-result-card animate-item">
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          marginBottom: 12,
+                          paddingBottom: 10,
+                          borderBottom: '1px solid var(--border)',
+                          gap: 8,
+                        }}
+                      >
+                        <span
+                          className="badge"
+                          style={{
+                            background: aiWasCached ? 'var(--ok-soft)' : 'var(--accent-soft)',
+                            color: aiWasCached ? 'var(--ok)' : 'var(--accent)',
+                          }}
+                        >
+                          {aiWasCached ? '⚡ محفوظ جاهز من الدفعة' : '✨ تم التوليد الآن'}
+                        </span>
+
+                        <button
+                          className="pill-btn soft"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(aiResponse);
+                            showToast('📋 تم نسخ الإجابة!', 'success');
+                          }}
+                        >
+                          نسخ النتيجة 📋
+                        </button>
+                      </div>
+                      <div>{aiResponse}</div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           )}
         </main>
 
@@ -1951,7 +2510,7 @@ export default function Home() {
             onClick={() => setActiveTab('drive')}
           >
             <span>☁️</span>
-            <span>المواد والمحاضرات</span>
+            <span>المواد</span>
           </button>
           <button
             className={`nav-btn ${activeTab === 'downloads' ? 'active' : ''}`}
@@ -1960,6 +2519,13 @@ export default function Home() {
             <span>📥</span>
             <span>التنزيلات</span>
             {savedFiles.length > 0 && <span className="nav-count">{savedFiles.length}</span>}
+          </button>
+          <button
+            className={`nav-btn ${activeTab === 'ai' ? 'active' : ''}`}
+            onClick={() => setActiveTab('ai')}
+          >
+            <span>🤖</span>
+            <span>المساعد الذكي</span>
           </button>
         </nav>
       </div>
