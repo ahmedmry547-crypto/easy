@@ -61,33 +61,120 @@ function sortTree(nodes) {
 
 function getFileIcon(name = '') {
   const lower = name.toLowerCase();
-  if (lower.endsWith('.pdf')) return { icon: '📕', label: 'ملف PDF', color: '#f43f5e' };
-  if (lower.match(/\.(mp3|wav|m4a|ogg)$/)) return { icon: '🎧', label: 'تسجيل صوتي', color: '#a855f7' };
-  if (lower.match(/\.(jpg|jpeg|png|webp)$/)) return { icon: '🖼️', label: 'صورة / سبورة', color: '#10b981' };
-  if (lower.match(/\.(mp4|mkv|webm)$/)) return { icon: '🎬', label: 'فيديو شرح', color: '#f59e0b' };
+  if (lower.endsWith('.pdf')) return { icon: '📕', label: 'ملف PDF', color: '#fb7185' };
+  if (lower.match(/\.(mp3|wav|m4a|ogg)$/)) return { icon: '🎧', label: 'تسجيل صوتي', color: '#c084fc' };
+  if (lower.match(/\.(jpg|jpeg|png|webp)$/)) return { icon: '🖼️', label: 'صورة / سبورة', color: '#34d399' };
+  if (lower.match(/\.(mp4|mkv|webm)$/)) return { icon: '🎬', label: 'فيديو شرح', color: '#fbbf24' };
   return { icon: '📄', label: 'ملف دراسي', color: '#38bdf8' };
 }
 
-// عارض PDF مخصص للأندرويد يعمل بدون إنترنت 100% مع دعم التكبير والتصغير باللمس
+function guessMime(name = '') {
+  const l = name.toLowerCase();
+  if (l.endsWith('.pdf')) return 'application/pdf';
+  if (l.endsWith('.mp3')) return 'audio/mpeg';
+  if (l.endsWith('.wav')) return 'audio/wav';
+  if (l.endsWith('.m4a')) return 'audio/mp4';
+  if (l.endsWith('.ogg')) return 'audio/ogg';
+  if (l.endsWith('.png')) return 'image/png';
+  if (l.endsWith('.webp')) return 'image/webp';
+  if (l.endsWith('.jpg') || l.endsWith('.jpeg')) return 'image/jpeg';
+  if (l.endsWith('.mp4')) return 'video/mp4';
+  if (l.endsWith('.webm')) return 'video/webm';
+  if (l.endsWith('.mkv')) return 'video/x-matroska';
+  return 'application/octet-stream';
+}
+
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 4;
+const TOP_GAP = 12;
+const clampZoom = (z) => Math.min(Math.max(z, MIN_ZOOM), MAX_ZOOM);
+
+/*
+  عارض PDF أوفلاين.
+  التكبير هنا بيتم بـ CSS transform مباشرة على الـ DOM (من غير ما React يعيد الرسم)
+  وبيثبّت النقطة اللي بين صباعينك تحت إيدك، فالحركة بتبقى ناعمة ومش بتقفز.
+  - قرصة بصباعين: تكبير/تصغير + تحريك
+  - لمستين سريعتين: تكبير ×2.2 / رجوع للأصل
+  - أزرار + و − في الشريط تحت
+*/
 function OfflinePdfCanvasViewer({ blob }) {
   const scrollRef = useRef(null);
-  const containerRef = useRef(null);
-  const [status, setStatus] = useState('جاري تجهيز صفحات الكتاب...');
-  const [zoom, setZoom] = useState(1);
-  const [baseWidth, setBaseWidth] = useState(360);
-
+  const sizerRef = useRef(null);
+  const innerRef = useRef(null);
   const zoomRef = useRef(1);
-  const pinchStateRef = useRef({ active: false, startDist: 0, startZoom: 1 });
-  const lastTapRef = useRef(0);
+  const baseWidthRef = useRef(360);
+  const rafRef = useRef(0);
+  const totalPagesRef = useRef(0);
 
-  useEffect(() => {
-    zoomRef.current = zoom;
-  }, [zoom]);
+  const [status, setStatus] = useState('جاري تجهيز صفحات الكتاب...');
+  const [zoomLabel, setZoomLabel] = useState(1);
+  const [pageInfo, setPageInfo] = useState({ current: 1, total: 0 });
 
+  const offsetX = (z) => {
+    const el = scrollRef.current;
+    if (!el) return 0;
+    return Math.max(0, (el.clientWidth - baseWidthRef.current * z) / 2);
+  };
+
+  const layout = (z) => {
+    const el = scrollRef.current;
+    const sizer = sizerRef.current;
+    const inner = innerRef.current;
+    if (!el || !sizer || !inner) return;
+    const w = baseWidthRef.current;
+    inner.style.width = w + 'px';
+    inner.style.left = offsetX(z) + 'px';
+    inner.style.top = TOP_GAP + 'px';
+    inner.style.transform = `scale(${z})`;
+    const h = inner.offsetHeight;
+    sizer.style.width = Math.max(w * z, el.clientWidth) + 'px';
+    sizer.style.height = TOP_GAP + h * z + 90 + 'px';
+  };
+
+  const refreshUi = () => {
+    if (rafRef.current) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = 0;
+      setZoomLabel(zoomRef.current);
+      const el = scrollRef.current;
+      const sizer = sizerRef.current;
+      const total = totalPagesRef.current;
+      if (el && sizer && total > 0) {
+        const full = Math.max(sizer.offsetHeight - 90 - TOP_GAP, 1);
+        const pos = (el.scrollTop + el.clientHeight / 3 - TOP_GAP) / full;
+        const cur = Math.min(total, Math.max(1, Math.floor(pos * total) + 1));
+        setPageInfo((p) => (p.current === cur && p.total === total ? p : { current: cur, total }));
+      }
+    });
+  };
+
+  const zoomAt = (next, fx, fy) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const z = clampZoom(next);
+    const prev = zoomRef.current;
+    if (Math.abs(z - prev) < 0.001) return;
+    const cx = (el.scrollLeft + fx - offsetX(prev)) / prev;
+    const cy = (el.scrollTop + fy - TOP_GAP) / prev;
+    zoomRef.current = z;
+    layout(z);
+    el.scrollLeft = cx * z + offsetX(z) - fx;
+    el.scrollTop = cy * z + TOP_GAP - fy;
+    refreshUi();
+  };
+
+  const zoomCenter = (factor) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    zoomAt(zoomRef.current * factor, el.clientWidth / 2, el.clientHeight / 2);
+  };
+
+  // رسم الصفحات
   useEffect(() => {
     let cancelled = false;
-    setZoom(1);
     zoomRef.current = 1;
+    totalPagesRef.current = 0;
+    setZoomLabel(1);
 
     async function renderPdf() {
       try {
@@ -112,22 +199,24 @@ function OfflinePdfCanvasViewer({ blob }) {
           disableFontFace: true,
           useSystemFonts: false,
         }).promise;
-        if (cancelled || !containerRef.current) return;
+        if (cancelled || !innerRef.current || !scrollRef.current) return;
 
-        containerRef.current.innerHTML = '';
+        innerRef.current.innerHTML = '';
         setStatus('');
+        totalPagesRef.current = pdf.numPages;
+        setPageInfo({ current: 1, total: pdf.numPages });
 
-        const desiredWidth = Math.min(window.innerWidth - 24, 800);
-        setBaseWidth(desiredWidth);
+        const desiredWidth = Math.min(scrollRef.current.clientWidth - 24, 800);
+        baseWidthRef.current = desiredWidth;
 
-        // دقة عالية للحفاظ على وضوح الخط العربي عند التكبير
-        const renderMultiplier = Math.max(window.devicePixelRatio || 2, 2.5);
+        // دقة عالية بحد أقصى عشان الذاكرة، بتخلي الخط العربي واضح عند التكبير
+        const renderMultiplier = Math.min(Math.max(window.devicePixelRatio || 2, 2) * 1.5, 3.5);
 
         for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
           if (cancelled) break;
           const page = await pdf.getPage(pageNum);
-          const unscaledViewport = page.getViewport({ scale: 1 });
-          const scale = (desiredWidth / unscaledViewport.width) * renderMultiplier;
+          const unscaled = page.getViewport({ scale: 1 });
+          const scale = (desiredWidth / unscaled.width) * renderMultiplier;
           const viewport = page.getViewport({ scale });
 
           const canvas = document.createElement('canvas');
@@ -139,12 +228,14 @@ function OfflinePdfCanvasViewer({ blob }) {
           canvas.style.borderRadius = '10px';
           canvas.style.marginBottom = '12px';
           canvas.style.background = '#fff';
-          canvas.style.boxShadow = '0 4px 16px rgba(0,0,0,0.4)';
+          canvas.style.boxShadow = '0 6px 20px rgba(0,0,0,0.45)';
 
-          containerRef.current.appendChild(canvas);
-          const ctx = canvas.getContext('2d');
-          await page.render({ canvasContext: ctx, viewport }).promise;
+          innerRef.current.appendChild(canvas);
+          layout(zoomRef.current);
+          await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+          layout(zoomRef.current);
         }
+        refreshUi();
       } catch (err) {
         if (!cancelled) {
           setStatus('تعذر عرض صفحات الـ PDF داخل التطبيق. تأكد من فتح الملف مرة واحدة أثناء وجود نت لتفعيل القارئ.');
@@ -155,182 +246,135 @@ function OfflinePdfCanvasViewer({ blob }) {
     renderPdf();
     return () => {
       cancelled = true;
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
   }, [blob]);
 
-  const applyZoom = (nextZoom, centerX = null, centerY = null) => {
-    const clamped = Math.min(Math.max(nextZoom, 1), 3.5);
-    const prevZoom = zoomRef.current;
-    if (Math.abs(clamped - prevZoom) < 0.005) return;
-
+  // اللمس: قرصة + لمستين سريعتين
+  useEffect(() => {
     const el = scrollRef.current;
-    if (el) {
-      const rect = el.getBoundingClientRect();
-      const focalX = centerX !== null ? centerX - rect.left : rect.width / 2;
-      const focalY = centerY !== null ? centerY - rect.top : rect.height / 2;
-      const ratio = clamped / prevZoom;
+    if (!el) return;
 
-      const targetScrollLeft = (el.scrollLeft + focalX) * ratio - focalX;
-      const targetScrollTop = (el.scrollTop + focalY) * ratio - focalY;
+    let pinch = null;
+    const tap = { t: 0, x: 0, y: 0, moved: true, last: 0 };
+    const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
 
-      zoomRef.current = clamped;
-      setZoom(clamped);
-
-      requestAnimationFrame(() => {
-        if (scrollRef.current) {
-          scrollRef.current.scrollLeft = targetScrollLeft;
-          scrollRef.current.scrollTop = targetScrollTop;
-        }
-      });
-    } else {
-      zoomRef.current = clamped;
-      setZoom(clamped);
-    }
-  };
-
-  const getTouchDistance = (t1, t2) => {
-    const dx = t1.clientX - t2.clientX;
-    const dy = t1.clientY - t2.clientY;
-    return Math.hypot(dx, dy);
-  };
-
-  const handleTouchStart = (e) => {
-    if (e.touches.length === 2) {
-      pinchStateRef.current = {
-        active: true,
-        startDist: getTouchDistance(e.touches[0], e.touches[1]),
-        startZoom: zoomRef.current,
-      };
-    } else if (e.touches.length === 1) {
-      const now = Date.now();
-      if (now - lastTapRef.current < 280) {
-        const touch = e.touches[0];
-        const next = zoomRef.current > 1.2 ? 1 : 2.1;
-        applyZoom(next, touch.clientX, touch.clientY);
-        lastTapRef.current = 0;
-      } else {
-        lastTapRef.current = now;
+    const onStart = (e) => {
+      if (e.touches.length === 2) {
+        const r = el.getBoundingClientRect();
+        const a = e.touches[0];
+        const b = e.touches[1];
+        const mx = (a.clientX + b.clientX) / 2 - r.left;
+        const my = (a.clientY + b.clientY) / 2 - r.top;
+        const z = zoomRef.current;
+        pinch = {
+          d: dist(a, b) || 1,
+          z,
+          cx: (el.scrollLeft + mx - offsetX(z)) / z,
+          cy: (el.scrollTop + my - TOP_GAP) / z,
+        };
+        tap.moved = true;
+      } else if (e.touches.length === 1) {
+        const t = e.touches[0];
+        tap.t = Date.now();
+        tap.x = t.clientX;
+        tap.y = t.clientY;
+        tap.moved = false;
       }
-    }
-  };
+    };
 
-  const handleTouchMove = (e) => {
-    if (e.touches.length === 2 && pinchStateRef.current.active) {
-      if (e.cancelable) e.preventDefault();
-      const currentDist = getTouchDistance(e.touches[0], e.touches[1]);
-      const scaleFactor = currentDist / pinchStateRef.current.startDist;
-      const nextZoom = pinchStateRef.current.startZoom * scaleFactor;
-      const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
-      const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-      applyZoom(nextZoom, midX, midY);
-    }
-  };
+    const onMove = (e) => {
+      if (e.touches.length === 1 && !pinch) {
+        const t = e.touches[0];
+        if (Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > 10) tap.moved = true;
+        refreshUi();
+        return;
+      }
+      if (e.touches.length === 2 && pinch) {
+        if (e.cancelable) e.preventDefault();
+        const r = el.getBoundingClientRect();
+        const a = e.touches[0];
+        const b = e.touches[1];
+        const mx = (a.clientX + b.clientX) / 2 - r.left;
+        const my = (a.clientY + b.clientY) / 2 - r.top;
+        const z = clampZoom((pinch.z * dist(a, b)) / pinch.d);
+        zoomRef.current = z;
+        layout(z);
+        el.scrollLeft = pinch.cx * z + offsetX(z) - mx;
+        el.scrollTop = pinch.cy * z + TOP_GAP - my;
+        refreshUi();
+      }
+    };
 
-  const handleTouchEnd = (e) => {
-    if (e.touches.length < 2) {
-      pinchStateRef.current.active = false;
-    }
-  };
+    const onEnd = (e) => {
+      if (pinch && e.touches.length < 2) {
+        pinch = null;
+        tap.moved = true;
+        // لو قريب من 100% يرجع للأصل بشكل نظيف
+        if (zoomRef.current < 1.04) zoomAt(1, el.clientWidth / 2, el.clientHeight / 2);
+        refreshUi();
+        return;
+      }
+      if (e.touches.length === 0 && !tap.moved && Date.now() - tap.t < 250) {
+        const now = Date.now();
+        if (now - tap.last < 320) {
+          const r = el.getBoundingClientRect();
+          zoomAt(zoomRef.current > 1.2 ? 1 : 2.2, tap.x - r.left, tap.y - r.top);
+          tap.last = 0;
+        } else {
+          tap.last = now;
+        }
+      }
+    };
+
+    el.addEventListener('touchstart', onStart, { passive: true });
+    el.addEventListener('touchmove', onMove, { passive: false });
+    el.addEventListener('touchend', onEnd, { passive: true });
+    el.addEventListener('touchcancel', onEnd, { passive: true });
+    el.addEventListener('scroll', refreshUi, { passive: true });
+    return () => {
+      el.removeEventListener('touchstart', onStart);
+      el.removeEventListener('touchmove', onMove);
+      el.removeEventListener('touchend', onEnd);
+      el.removeEventListener('touchcancel', onEnd);
+      el.removeEventListener('scroll', refreshUi);
+    };
+  }, []);
 
   return (
-    <div style={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      <div
-        ref={scrollRef}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        style={{
-          flex: 1,
-          overflow: 'auto',
-          WebkitOverflowScrolling: 'touch',
-          touchAction: zoom > 1 ? 'pan-x pan-y' : 'pan-y',
-          padding: '14px 12px 70px',
-          background: '#0b1120',
-        }}
-      >
-        {status && (
-          <p style={{ color: '#94a3b8', fontWeight: 700, marginTop: 40, textAlign: 'center', padding: '0 20px' }}>
-            {status}
-          </p>
-        )}
-        <div
-          ref={containerRef}
-          style={{
-            width: `${baseWidth * zoom}px`,
-            margin: zoom <= 1 ? '0 auto' : '0',
-            display: 'flex',
-            flexDirection: 'column',
-          }}
-        />
+    <div className="pdf-wrap">
+      {/* dir=ltr عشان scrollLeft يشتغل صح داخل صفحة RTL */}
+      <div ref={scrollRef} dir="ltr" className="pdf-scroll">
+        {status && <p className="pdf-status">{status}</p>}
+        <div ref={sizerRef} className="pdf-sizer">
+          <div ref={innerRef} className="pdf-inner" />
+        </div>
       </div>
 
+      {!status && pageInfo.total > 0 && (
+        <div className="pdf-page-badge" dir="ltr">
+          {pageInfo.current} / {pageInfo.total}
+        </div>
+      )}
+
       {!status && (
-        <div
-          dir="ltr"
-          style={{
-            position: 'absolute',
-            bottom: 16,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            background: 'rgba(19, 29, 49, 0.92)',
-            border: '1px solid #23324d',
-            borderRadius: 999,
-            padding: '6px 12px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
-            zIndex: 20,
-          }}
-        >
+        <div dir="ltr" className="pdf-toolbar">
           <button
-            onClick={() => applyZoom(zoom - 0.35)}
-            disabled={zoom <= 1}
-            style={{
-              width: 30,
-              height: 30,
-              borderRadius: '50%',
-              border: 'none',
-              background: zoom <= 1 ? '#1e293b' : '#38bdf8',
-              color: zoom <= 1 ? '#64748b' : '#0b1120',
-              fontWeight: 900,
-              fontSize: 16,
-              cursor: 'pointer',
-            }}
+            className="zoom-btn"
+            onClick={() => zoomCenter(1 / 1.25)}
+            disabled={zoomLabel <= MIN_ZOOM + 0.01}
+            aria-label="تصغير"
           >
             −
           </button>
-
-          <button
-            onClick={() => applyZoom(1)}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: '#f8fafc',
-              fontFamily: 'inherit',
-              fontWeight: 800,
-              fontSize: 12,
-              minWidth: 46,
-              cursor: 'pointer',
-            }}
-          >
-            {Math.round(zoom * 100)}%
+          <button className="zoom-label" onClick={() => zoomAt(1, scrollRef.current.clientWidth / 2, scrollRef.current.clientHeight / 2)}>
+            {Math.round(zoomLabel * 100)}%
           </button>
-
           <button
-            onClick={() => applyZoom(zoom + 0.35)}
-            disabled={zoom >= 3.5}
-            style={{
-              width: 30,
-              height: 30,
-              borderRadius: '50%',
-              border: 'none',
-              background: zoom >= 3.5 ? '#1e293b' : '#38bdf8',
-              color: zoom >= 3.5 ? '#64748b' : '#0b1120',
-              fontWeight: 900,
-              fontSize: 16,
-              cursor: 'pointer',
-            }}
+            className="zoom-btn"
+            onClick={() => zoomCenter(1.25)}
+            disabled={zoomLabel >= MAX_ZOOM - 0.01}
+            aria-label="تكبير"
           >
             +
           </button>
@@ -362,7 +406,10 @@ export default function Home() {
   const [downloadingIds, setDownloadingIds] = useState({});
   const [newFolderName, setNewFolderName] = useState('');
   const [showNewFolderInput, setShowNewFolderInput] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [toast, setToast] = useState(null);
+
+  const fileInputRef = useRef(null);
 
   const showToast = (msg, type = 'info') => {
     setToast({ msg, type });
@@ -415,11 +462,20 @@ export default function Home() {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
+    // يطلب من المتصفح عدم مسح الملفات المحفوظة عند امتلاء الذاكرة
+    if (navigator.storage && navigator.storage.persist) {
+      navigator.storage.persist().catch(() => {});
+    }
     if (!window.pdfjsLib) {
       const s = document.createElement('script');
       s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
       document.head.appendChild(s);
     }
+
+    try {
+      const savedTheme = localStorage.getItem('daftary_theme');
+      if (savedTheme) setDark(savedTheme === 'dark');
+    } catch (e) {}
 
     loadOfflineVault();
     const cached = localStorage.getItem('daftary_tree_cache');
@@ -437,6 +493,12 @@ export default function Home() {
       fetchDriveLive(false);
     }
   }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('daftary_theme', dark ? 'dark' : 'light');
+    } catch (e) {}
+  }, [dark]);
 
   useEffect(() => {
     if (tree.length > 0) {
@@ -534,6 +596,40 @@ export default function Home() {
     showToast(`✅ تم حفظ مجلد "${folderItem.name}" (${count} ملفات) في التنزيلات!`, 'success');
   };
 
+  // رفع ملفات من الجهاز إلى المجلد الحالي في قسم التنزيلات
+  const handleUploadFiles = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    setUploading(true);
+    let ok = 0;
+    for (const file of files) {
+      try {
+        await dbPut('files', {
+          id: 'local_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+          name: file.name,
+          mimeType: file.type || guessMime(file.name),
+          blob: file,
+          size: file.size,
+          folderId: currentOfflineFolder,
+          savedAt: Date.now(),
+          uploaded: true,
+        });
+        ok++;
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    await loadOfflineVault();
+    setUploading(false);
+    if (ok === files.length) {
+      showToast(`✅ تم رفع ${ok} ${ok === 1 ? 'ملف' : 'ملفات'} إلى هذا المجلد`, 'success');
+    } else {
+      showToast(`⚠️ تم رفع ${ok} من ${files.length} ملفات فقط`, 'warn');
+    }
+  };
+
   const handleOpenFile = (item, isOfflineItem = false) => {
     if (offlineBlobUrl) {
       URL.revokeObjectURL(offlineBlobUrl);
@@ -549,6 +645,14 @@ export default function Home() {
     }
 
     setActiveFile(item);
+  };
+
+  const closeViewer = () => {
+    setActiveFile(null);
+    if (offlineBlobUrl) {
+      URL.revokeObjectURL(offlineBlobUrl);
+      setOfflineBlobUrl(null);
+    }
   };
 
   const handleCreateCustomFolder = async () => {
@@ -578,10 +682,18 @@ export default function Home() {
     showToast('🗑️ تم حذف الملف من التنزيلات');
   };
 
+  // حذف المجلد مع كل المجلدات الفرعية وملفاتها
   const handleDeleteOfflineFolder = async (folderId) => {
-    await dbDelete('folders', folderId);
-    const filesInFolder = savedFiles.filter((f) => f.folderId === folderId);
-    for (const f of filesInFolder) await dbDelete('files', f.id);
+    const ids = [folderId];
+    for (let i = 0; i < ids.length; i++) {
+      savedFolders.filter((f) => f.parentId === ids[i]).forEach((f) => ids.push(f.id));
+    }
+    for (const id of ids) {
+      await dbDelete('folders', id);
+      const inside = savedFiles.filter((f) => f.folderId === id);
+      for (const f of inside) await dbDelete('files', f.id);
+    }
+    if (ids.includes(currentOfflineFolder)) setCurrentOfflineFolder('root');
     await loadOfflineVault();
     showToast('🗑️ تم حذف المجلد ومحتوياته');
   };
@@ -602,40 +714,6 @@ export default function Home() {
 
   const savedIdsSet = useMemo(() => new Set(savedFiles.map((f) => f.id)), [savedFiles]);
 
-  const theme = dark
-    ? {
-        bg: '#0b1120',
-        surface: '#131d31',
-        surfaceHover: '#1a2742',
-        border: '#23324d',
-        text: '#f8fafc',
-        subText: '#94a3b8',
-        pillActiveBg: '#38bdf8',
-        pillActiveText: '#0b1120',
-        pillBg: '#131d31',
-        accent: '#38bdf8',
-        folderBadge: 'rgba(56, 189, 248, 0.14)',
-        fileBadge: 'rgba(244, 63, 94, 0.14)',
-        successBadge: 'rgba(16, 185, 129, 0.16)',
-        arrowBg: '#0d1526',
-      }
-    : {
-        bg: '#f1f5f9',
-        surface: '#ffffff',
-        surfaceHover: '#f8fafc',
-        border: '#e2e8f0',
-        text: '#0f172a',
-        subText: '#64748b',
-        pillActiveBg: '#2563eb',
-        pillActiveText: '#ffffff',
-        pillBg: '#ffffff',
-        accent: '#2563eb',
-        folderBadge: 'rgba(37, 99, 235, 0.1)',
-        fileBadge: 'rgba(225, 29, 72, 0.1)',
-        successBadge: 'rgba(16, 185, 129, 0.14)',
-        arrowBg: '#f1f5f9',
-      };
-
   const navigateTo = (index) => {
     setStack(stack.slice(0, index + 1));
     setSearch('');
@@ -646,20 +724,35 @@ export default function Home() {
   const visibleOfflineFolders = savedFolders.filter((f) => f.parentId === currentOfflineFolder);
   const visibleOfflineFiles = savedFiles.filter((f) => f.folderId === currentOfflineFolder);
 
-  const isLocalPdf =
-    activeFile?.isLocal &&
-    (activeFile?.name?.toLowerCase().endsWith('.pdf') || activeFile?.mimeType === 'application/pdf');
+  const offlinePath = useMemo(() => {
+    const path = [];
+    let id = currentOfflineFolder;
+    let guard = 0;
+    while (id && id !== 'root' && guard++ < 20) {
+      const f = savedFolders.find((x) => x.id === id);
+      if (!f) break;
+      path.unshift(f);
+      id = f.parentId;
+    }
+    return path;
+  }, [currentOfflineFolder, savedFolders]);
+
+  const lowerName = activeFile?.name?.toLowerCase() || '';
+  const mime = activeFile?.mimeType || '';
+  const isLocalPdf = activeFile?.isLocal && (lowerName.endsWith('.pdf') || mime === 'application/pdf');
   const isLocalAudio =
-    activeFile?.isLocal &&
-    (activeFile?.name?.toLowerCase().match(/\.(mp3|wav|m4a|ogg)$/) ||
-      activeFile?.mimeType?.startsWith('audio/'));
+    activeFile?.isLocal && (lowerName.match(/\.(mp3|wav|m4a|ogg)$/) || mime.startsWith('audio/'));
+  const isLocalImage =
+    activeFile?.isLocal && (lowerName.match(/\.(jpg|jpeg|png|webp)$/) || mime.startsWith('image/'));
+  const isLocalVideo =
+    activeFile?.isLocal && (lowerName.match(/\.(mp4|mkv|webm)$/) || mime.startsWith('video/'));
 
   return (
     <>
       <Head>
         <title>دفتري | المنصة الدراسية</title>
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5" />
-        <meta name="theme-color" content="#0b1120" />
+        <meta name="theme-color" content={dark ? '#070a18' : '#f3f4fb'} />
         <link rel="manifest" href="/manifest.json" />
         <link
           href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&display=swap"
@@ -674,583 +767,890 @@ export default function Home() {
           padding: 0;
           -webkit-tap-highlight-color: transparent;
         }
+        html,
         body {
-          background-color: ${theme.bg};
-          color: ${theme.text};
+          background: #070a18;
+        }
+        body {
           font-family: 'Cairo', sans-serif;
-          transition: background-color 0.25s ease, color 0.25s ease;
           overflow-x: hidden;
         }
+        button {
+          font-family: inherit;
+        }
+
+        .app {
+          --bg: #070a18;
+          --bg-glow-1: rgba(124, 58, 237, 0.22);
+          --bg-glow-2: rgba(6, 182, 212, 0.16);
+          --surface: rgba(255, 255, 255, 0.05);
+          --surface-hover: rgba(255, 255, 255, 0.085);
+          --solid: #11162e;
+          --border: rgba(255, 255, 255, 0.09);
+          --text: #f4f6ff;
+          --sub: #8f9bc4;
+          --accent: #a78bfa;
+          --accent-soft: rgba(167, 139, 250, 0.16);
+          --grad: linear-gradient(135deg, #7c3aed 0%, #06b6d4 100%);
+          --ok: #34d399;
+          --ok-soft: rgba(52, 211, 153, 0.15);
+          --danger: #fb7185;
+          --danger-soft: rgba(251, 113, 133, 0.15);
+          --warn: #fbbf24;
+          --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+          --header-bg: rgba(7, 10, 24, 0.78);
+          --nav-bg: rgba(17, 22, 46, 0.86);
+        }
+        .app[data-theme='light'] {
+          --bg: #f3f4fb;
+          --bg-glow-1: rgba(124, 58, 237, 0.12);
+          --bg-glow-2: rgba(6, 182, 212, 0.1);
+          --surface: #ffffff;
+          --surface-hover: #f8f7ff;
+          --solid: #ffffff;
+          --border: #e4e6f3;
+          --text: #141833;
+          --sub: #6b7194;
+          --accent: #6d28d9;
+          --accent-soft: rgba(109, 40, 217, 0.1);
+          --ok: #059669;
+          --ok-soft: rgba(5, 150, 105, 0.12);
+          --danger: #e11d48;
+          --danger-soft: rgba(225, 29, 72, 0.1);
+          --warn: #d97706;
+          --shadow: 0 8px 24px rgba(60, 50, 120, 0.1);
+          --header-bg: rgba(243, 244, 251, 0.82);
+          --nav-bg: rgba(255, 255, 255, 0.9);
+        }
+
+        .app {
+          min-height: 100vh;
+          padding-bottom: 110px;
+          color: var(--text);
+          background: radial-gradient(900px 420px at 100% -10%, var(--bg-glow-1), transparent 60%),
+            radial-gradient(800px 420px at -10% 10%, var(--bg-glow-2), transparent 60%), var(--bg);
+          transition: background-color 0.25s ease, color 0.25s ease;
+        }
+
         @keyframes fadeSlideUp {
-          from { opacity: 0; transform: translateY(12px); }
-          to { opacity: 1; transform: translateY(0); }
+          from {
+            opacity: 0;
+            transform: translateY(12px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
+          }
         }
         @keyframes spin {
-          to { transform: rotate(360deg); }
+          to {
+            transform: rotate(360deg);
+          }
         }
-        .animate-item { animation: fadeSlideUp 0.28s ease forwards; }
-        .spin-icon { display: inline-block; animation: spin 0.9s linear infinite; }
-        .hub-card {
-          transition: transform 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+        .animate-item {
+          animation: fadeSlideUp 0.3s ease both;
         }
-        .hub-card:hover {
+        .spin-icon {
+          display: inline-block;
+          animation: spin 0.9s linear infinite;
+        }
+
+        /* Header */
+        .header {
+          position: sticky;
+          top: 0;
+          z-index: 30;
+          background: var(--header-bg);
+          backdrop-filter: blur(16px);
+          -webkit-backdrop-filter: blur(16px);
+          border-bottom: 1px solid var(--border);
+          padding: 12px 16px;
+        }
+        .header-row {
+          max-width: 700px;
+          margin: 0 auto;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 10px;
+        }
+        .brand {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          cursor: pointer;
+        }
+        .logo {
+          width: 46px;
+          height: 46px;
+          border-radius: 16px;
+          background: var(--grad);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 23px;
+          box-shadow: 0 8px 22px rgba(124, 58, 237, 0.4);
+        }
+        .brand h1 {
+          font-size: 21px;
+          font-weight: 900;
+          letter-spacing: -0.3px;
+        }
+        .brand p {
+          font-size: 11px;
+          color: var(--sub);
+          font-weight: 600;
+        }
+        .badge {
+          font-size: 10px;
+          padding: 2px 9px;
+          border-radius: 999px;
+          font-weight: 800;
+        }
+        .round-btn {
+          width: 40px;
+          height: 40px;
+          border-radius: 50%;
+          border: 1px solid var(--border);
+          background: var(--surface);
+          color: var(--text);
+          font-size: 16px;
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          transition: transform 0.15s ease, background 0.2s ease;
+        }
+        .round-btn:active,
+        .pill-btn:active,
+        .chip:active {
+          transform: scale(0.94);
+        }
+
+        .main {
+          max-width: 700px;
+          margin: 18px auto;
+          padding: 0 16px;
+        }
+
+        /* Cards */
+        .card {
+          background: var(--surface);
+          border: 1px solid var(--border);
+          border-radius: 22px;
+          box-shadow: var(--shadow);
+        }
+        .hero {
+          padding: 18px;
+          margin-bottom: 14px;
+          position: relative;
+          overflow: hidden;
+        }
+        .hero::before {
+          content: '';
+          position: absolute;
+          inset: 0 auto auto 0;
+          width: 100%;
+          height: 3px;
+          background: var(--grad);
+        }
+        .hero-top {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 10px;
+          margin-bottom: 12px;
+        }
+        .eyebrow {
+          font-size: 11px;
+          font-weight: 800;
+          color: var(--accent);
+        }
+        .hero h2 {
+          font-size: 20px;
+          font-weight: 900;
+          margin-top: 2px;
+        }
+        .crumbs {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 4px;
+          font-size: 12px;
+        }
+        .crumb {
+          background: transparent;
+          color: var(--sub);
+          border: none;
+          padding: 4px 10px;
+          border-radius: 999px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .crumb.active {
+          background: var(--accent-soft);
+          color: var(--accent);
+        }
+
+        .pill-btn {
+          padding: 8px 15px;
+          border-radius: 999px;
+          border: 1px solid var(--border);
+          background: var(--surface);
+          color: var(--text);
+          font-weight: 800;
+          font-size: 12px;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: transform 0.15s ease;
+        }
+        .pill-btn.soft {
+          background: var(--accent-soft);
+          border-color: transparent;
+          color: var(--accent);
+        }
+        .pill-btn.ok {
+          background: var(--ok-soft);
+          border-color: transparent;
+          color: var(--ok);
+        }
+        .pill-btn.danger {
+          background: var(--danger-soft);
+          border-color: transparent;
+          color: var(--danger);
+        }
+        .pill-btn:disabled {
+          opacity: 0.6;
+        }
+
+        .chips {
+          display: flex;
+          gap: 8px;
+          margin-bottom: 12px;
+          overflow-x: auto;
+          padding-bottom: 2px;
+        }
+        .chip {
+          padding: 8px 17px;
+          border-radius: 999px;
+          border: 1px solid var(--border);
+          background: var(--surface);
+          color: var(--sub);
+          font-weight: 800;
+          font-size: 12px;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: transform 0.15s ease;
+        }
+        .chip.active {
+          background: var(--grad);
+          color: #fff;
+          border-color: transparent;
+          box-shadow: 0 6px 16px rgba(124, 58, 237, 0.35);
+        }
+
+        .search {
+          width: 100%;
+          padding: 13px 17px;
+          border-radius: 16px;
+          border: 1px solid var(--border);
+          background: var(--surface);
+          color: var(--text);
+          font-family: inherit;
+          font-size: 14px;
+          outline: none;
+          margin-bottom: 16px;
+          transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        .search:focus {
+          border-color: var(--accent);
+          box-shadow: 0 0 0 4px var(--accent-soft);
+        }
+        .search::placeholder {
+          color: var(--sub);
+        }
+
+        .list {
+          display: flex;
+          flex-direction: column;
+          gap: 11px;
+        }
+        .item {
+          padding: 13px 15px;
+          border-radius: 20px;
+          background: var(--surface);
+          border: 1px solid var(--border);
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 10px;
+          transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+        }
+        .item:hover {
           transform: translateY(-2px);
-          border-color: ${theme.accent} !important;
-          background-color: ${theme.surfaceHover} !important;
+          border-color: var(--accent);
+          background: var(--surface-hover);
         }
-        .action-btn:active { transform: scale(0.93); }
+        .item.saved {
+          border-color: var(--ok);
+        }
+        .item-col {
+          flex-direction: column;
+          align-items: stretch;
+        }
+        .item-main {
+          display: flex;
+          align-items: center;
+          gap: 13px;
+          flex: 1;
+          min-width: 0;
+          cursor: pointer;
+        }
+        .icon-box {
+          width: 48px;
+          height: 48px;
+          border-radius: 16px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 23px;
+          flex-shrink: 0;
+        }
+        .item-title {
+          font-weight: 800;
+          font-size: 14.5px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .item-sub {
+          font-size: 11.5px;
+          color: var(--sub);
+          margin-top: 2px;
+        }
+        .item-actions {
+          display: flex;
+          gap: 6px;
+          flex-shrink: 0;
+        }
+
+        .empty {
+          text-align: center;
+          padding: 46px 20px;
+          color: var(--sub);
+        }
+        .empty .big {
+          font-size: 40px;
+          margin-bottom: 8px;
+        }
+        .empty .t {
+          font-size: 16px;
+          font-weight: 800;
+          color: var(--text);
+          margin-bottom: 6px;
+        }
+
+        /* Downloads hero actions */
+        .actions-grid {
+          display: grid;
+          grid-template-columns: 1.4fr 1fr;
+          gap: 10px;
+          margin-top: 14px;
+        }
+        .cta {
+          padding: 13px 14px;
+          border-radius: 16px;
+          border: none;
+          font-weight: 900;
+          font-size: 13px;
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
+          transition: transform 0.15s ease;
+        }
+        .cta:active {
+          transform: scale(0.96);
+        }
+        .cta.primary {
+          background: var(--grad);
+          color: #fff;
+          box-shadow: 0 10px 22px rgba(124, 58, 237, 0.38);
+        }
+        .cta.secondary {
+          background: var(--accent-soft);
+          color: var(--accent);
+        }
+        .cta:disabled {
+          opacity: 0.7;
+        }
+        .new-folder-row {
+          display: flex;
+          gap: 8px;
+          margin-top: 12px;
+        }
+        .text-input {
+          flex: 1;
+          padding: 11px 14px;
+          border-radius: 13px;
+          border: 1px solid var(--border);
+          background: var(--surface);
+          color: var(--text);
+          font-family: inherit;
+          font-size: 13px;
+          outline: none;
+        }
+        .text-input:focus {
+          border-color: var(--accent);
+        }
+        .move-row {
+          display: flex;
+          align-items: center;
+          justify-content: flex-end;
+          gap: 8px;
+          border-top: 1px solid var(--border);
+          padding-top: 9px;
+          font-size: 11px;
+          color: var(--sub);
+        }
+        .select {
+          background: var(--solid);
+          color: var(--text);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 4px 9px;
+          font-family: inherit;
+          font-size: 11px;
+          max-width: 55%;
+        }
+
+        /* Bottom nav */
+        .bottom-nav {
+          position: fixed;
+          bottom: 14px;
+          left: 50%;
+          transform: translateX(-50%);
+          width: min(420px, calc(100vw - 28px));
+          z-index: 40;
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 6px;
+          padding: 6px;
+          border-radius: 24px;
+          background: var(--nav-bg);
+          backdrop-filter: blur(18px);
+          -webkit-backdrop-filter: blur(18px);
+          border: 1px solid var(--border);
+          box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4);
+        }
+        .nav-btn {
+          padding: 11px 10px;
+          border-radius: 19px;
+          border: none;
+          background: transparent;
+          color: var(--sub);
+          font-weight: 800;
+          font-size: 13px;
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 7px;
+          transition: all 0.2s ease;
+        }
+        .nav-btn.active {
+          background: var(--grad);
+          color: #fff;
+          box-shadow: 0 8px 18px rgba(124, 58, 237, 0.4);
+        }
+        .nav-count {
+          background: rgba(255, 255, 255, 0.25);
+          padding: 0 8px;
+          border-radius: 999px;
+          font-size: 11px;
+        }
+        .nav-btn:not(.active) .nav-count {
+          background: var(--accent-soft);
+          color: var(--accent);
+        }
+
+        /* Toast */
+        .toast {
+          position: fixed;
+          bottom: 92px;
+          left: 50%;
+          transform: translateX(-50%);
+          z-index: 200;
+          color: #fff;
+          padding: 11px 20px;
+          border-radius: 999px;
+          font-weight: 700;
+          font-size: 13px;
+          box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+          white-space: nowrap;
+          max-width: 92vw;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          animation: fadeSlideUp 0.25s ease both;
+        }
+
+        /* Viewer */
+        .viewer {
+          position: fixed;
+          inset: 0;
+          z-index: 150;
+          background: #060914;
+          display: flex;
+          flex-direction: column;
+          color: #f4f6ff;
+        }
+        .viewer-bar {
+          padding: 12px 14px;
+          background: rgba(17, 22, 46, 0.95);
+          border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 10px;
+        }
+        .close-btn {
+          padding: 9px 16px;
+          border-radius: 999px;
+          border: none;
+          background: #ef4444;
+          color: #fff;
+          font-weight: 800;
+          font-size: 13px;
+          cursor: pointer;
+        }
+        .viewer-title {
+          text-align: center;
+          min-width: 0;
+          flex: 1;
+        }
+        .viewer-title .n {
+          font-weight: 800;
+          font-size: 14px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .viewer-title .s {
+          font-size: 11px;
+          color: #34d399;
+          font-weight: 700;
+        }
+        .viewer-center {
+          flex: 1;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          padding: 24px;
+          gap: 20px;
+          overflow: auto;
+        }
+
+        /* PDF viewer */
+        .pdf-wrap {
+          position: relative;
+          flex: 1;
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+        }
+        .pdf-scroll {
+          flex: 1;
+          overflow: auto;
+          -webkit-overflow-scrolling: touch;
+          touch-action: pan-x pan-y;
+          background: #060914;
+          overscroll-behavior: contain;
+        }
+        .pdf-sizer {
+          position: relative;
+          min-width: 100%;
+        }
+        .pdf-inner {
+          position: absolute;
+          transform-origin: 0 0;
+          will-change: transform;
+        }
+        .pdf-status {
+          color: #94a3b8;
+          font-weight: 700;
+          margin-top: 40px;
+          text-align: center;
+          padding: 0 20px;
+        }
+        .pdf-page-badge {
+          position: absolute;
+          top: 12px;
+          left: 12px;
+          background: rgba(17, 22, 46, 0.85);
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          color: #cbd5ff;
+          font-size: 12px;
+          font-weight: 800;
+          padding: 4px 12px;
+          border-radius: 999px;
+          z-index: 20;
+          pointer-events: none;
+        }
+        .pdf-toolbar {
+          position: absolute;
+          bottom: 18px;
+          left: 50%;
+          transform: translateX(-50%);
+          background: rgba(17, 22, 46, 0.92);
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          border-radius: 999px;
+          padding: 6px 10px;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+          z-index: 20;
+        }
+        .zoom-btn {
+          width: 36px;
+          height: 36px;
+          border-radius: 50%;
+          border: none;
+          background: linear-gradient(135deg, #7c3aed, #06b6d4);
+          color: #fff;
+          font-weight: 900;
+          font-size: 19px;
+          cursor: pointer;
+          line-height: 1;
+        }
+        .zoom-btn:disabled {
+          background: #1e2442;
+          color: #5b6389;
+        }
+        .zoom-label {
+          background: transparent;
+          border: none;
+          color: #f4f6ff;
+          font-weight: 800;
+          font-size: 13px;
+          min-width: 52px;
+          cursor: pointer;
+        }
       `}</style>
 
-      {toast && (
-        <div
-          dir="rtl"
-          style={{
-            position: 'fixed',
-            bottom: 24,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 200,
-            background: toast.type === 'success' ? '#059669' : toast.type === 'warn' ? '#d97706' : '#1e293b',
-            color: '#fff',
-            padding: '11px 20px',
-            borderRadius: 999,
-            fontWeight: 700,
-            fontSize: 13,
-            boxShadow: '0 10px 30px rgba(0,0,0,0.45)',
-            whiteSpace: 'nowrap',
-            maxWidth: '92vw',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          {toast.msg}
-        </div>
-      )}
-
-      {activeFile && (
-        <div
-          dir="rtl"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 150,
-            background: '#0b1120',
-            display: 'flex',
-            flexDirection: 'column',
-          }}
-        >
+      <div className="app" dir="rtl" data-theme={dark ? 'dark' : 'light'}>
+        {toast && (
           <div
+            className="toast"
             style={{
-              padding: '12px 16px',
-              background: '#131d31',
-              borderBottom: '1px solid #23324d',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 10,
+              background:
+                toast.type === 'success' ? '#059669' : toast.type === 'warn' ? '#d97706' : '#1e2442',
             }}
           >
-            <button
-              onClick={() => {
-                setActiveFile(null);
-                if (offlineBlobUrl) {
-                  URL.revokeObjectURL(offlineBlobUrl);
-                  setOfflineBlobUrl(null);
-                }
-              }}
-              style={{
-                padding: '8px 16px',
-                borderRadius: 999,
-                border: 'none',
-                background: '#ef4444',
-                color: '#fff',
-                fontFamily: 'inherit',
-                fontWeight: 800,
-                fontSize: 13,
-                cursor: 'pointer',
-              }}
-            >
-              ✕ إغلاق
-            </button>
+            {toast.msg}
+          </div>
+        )}
 
-            <div style={{ textAlign: 'center', minWidth: 0, flex: 1 }}>
-              <div
-                style={{
-                  color: '#f8fafc',
-                  fontWeight: 800,
-                  fontSize: 14,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {activeFile.name}
+        {activeFile && (
+          <div className="viewer">
+            <div className="viewer-bar">
+              <button className="close-btn" onClick={closeViewer}>
+                ✕ إغلاق
+              </button>
+
+              <div className="viewer-title">
+                <div className="n">{activeFile.name}</div>
+                {activeFile.isLocal && <span className="s">⚡ يعمل بدون إنترنت من ذاكرة التطبيق</span>}
               </div>
-              {activeFile.isLocal && (
-                <span style={{ fontSize: 11, color: '#34d399', fontWeight: 700 }}>
-                  ⚡ يعمل بدون إنترنت من ذاكرة التطبيق
-                </span>
+
+              {!activeFile.isLocal && (
+                <button
+                  className="pill-btn"
+                  onClick={() => saveSingleFileOffline(activeFile)}
+                  disabled={savedIdsSet.has(activeFile.id) || downloadingIds[activeFile.id]}
+                  style={{
+                    background: savedIdsSet.has(activeFile.id) ? '#10b981' : '#a78bfa',
+                    color: '#0b1120',
+                    border: 'none',
+                  }}
+                >
+                  {savedIdsSet.has(activeFile.id) ? 'محفوظ ✓' : 'حفظ أوفلاين 📥'}
+                </button>
               )}
             </div>
 
-            {!activeFile.isLocal && (
-              <button
-                onClick={() => saveSingleFileOffline(activeFile)}
-                disabled={savedIdsSet.has(activeFile.id) || downloadingIds[activeFile.id]}
-                style={{
-                  padding: '8px 14px',
-                  borderRadius: 999,
-                  border: 'none',
-                  background: savedIdsSet.has(activeFile.id) ? '#10b981' : '#38bdf8',
-                  color: '#0b1120',
-                  fontFamily: 'inherit',
-                  fontWeight: 800,
-                  fontSize: 12,
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {savedIdsSet.has(activeFile.id) ? 'محفوظ ✓' : 'حفظ أوفلاين 📥'}
-              </button>
+            {isLocalPdf && activeFile.blob ? (
+              <OfflinePdfCanvasViewer blob={activeFile.blob} />
+            ) : isLocalAudio ? (
+              <div className="viewer-center">
+                <div style={{ fontSize: 68 }}>🎧</div>
+                <p style={{ fontWeight: 800, textAlign: 'center' }}>{activeFile.name}</p>
+                <audio controls autoPlay src={activeFile.url} style={{ width: '100%', maxWidth: 420 }} />
+              </div>
+            ) : isLocalImage ? (
+              <div className="viewer-center" style={{ padding: 8 }}>
+                <img
+                  src={activeFile.url}
+                  alt={activeFile.name}
+                  style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 12 }}
+                />
+              </div>
+            ) : isLocalVideo ? (
+              <div className="viewer-center" style={{ padding: 8 }}>
+                <video
+                  controls
+                  playsInline
+                  src={activeFile.url}
+                  style={{ width: '100%', maxHeight: '100%', borderRadius: 12, background: '#000' }}
+                />
+              </div>
+            ) : (
+              <iframe
+                src={activeFile.url}
+                style={{ flex: 1, width: '100%', border: 'none', background: '#060914' }}
+                title={activeFile.name}
+                allow="autoplay"
+              />
             )}
           </div>
+        )}
 
-          {isLocalPdf && activeFile.blob ? (
-            <OfflinePdfCanvasViewer blob={activeFile.blob} />
-          ) : isLocalAudio ? (
+        <header className="header">
+          <div className="header-row">
             <div
-              style={{
-                flex: 1,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: 24,
-                gap: 20,
-              }}
-            >
-              <div style={{ fontSize: 64 }}>🎧</div>
-              <p style={{ color: '#f8fafc', fontWeight: 800, textAlign: 'center' }}>{activeFile.name}</p>
-              <audio controls autoPlay src={activeFile.url} style={{ width: '100%', maxWidth: 420 }} />
-            </div>
-          ) : (
-            <iframe
-              src={activeFile.url}
-              style={{ flex: 1, width: '100%', border: 'none', background: '#0b1120' }}
-              title={activeFile.name}
-              allow="autoplay"
-            />
-          )}
-        </div>
-      )}
-
-      <div dir="rtl" style={{ minHeight: '100vh', paddingBottom: 90 }}>
-        <header
-          style={{
-            background: dark ? 'rgba(11, 17, 32, 0.88)' : 'rgba(241, 245, 249, 0.92)',
-            backdropFilter: 'blur(14px)',
-            borderBottom: `1px solid ${theme.border}`,
-            padding: '12px 16px',
-            position: 'sticky',
-            top: 0,
-            zIndex: 30,
-          }}
-        >
-          <div
-            style={{
-              maxWidth: 700,
-              margin: '0 auto',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 10,
-            }}
-          >
-            <div
+              className="brand"
               onClick={() => {
                 setActiveTab('drive');
                 navigateTo(0);
               }}
-              style={{ display: 'flex', alignItems: 'center', gap: 11, cursor: 'pointer' }}
             >
-              <div
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 15,
-                  background: 'linear-gradient(135deg, #2563eb, #38bdf8)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: 22,
-                }}
-              >
-                📚
-              </div>
+              <div className="logo">📚</div>
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <h1 style={{ fontSize: 20, fontWeight: 900 }}>دفتري</h1>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                  <h1>دفتري</h1>
                   <span
+                    className="badge"
                     style={{
-                      fontSize: 10,
-                      padding: '2px 8px',
-                      borderRadius: 999,
-                      background: isOfflineMode ? 'rgba(245, 158, 11, 0.18)' : theme.successBadge,
-                      color: isOfflineMode ? '#fbbf24' : '#10b981',
-                      fontWeight: 800,
+                      background: isOfflineMode ? 'rgba(245, 158, 11, 0.18)' : 'var(--ok-soft)',
+                      color: isOfflineMode ? 'var(--warn)' : 'var(--ok)',
                     }}
                   >
                     {isOfflineMode ? 'أوفلاين' : 'مُحدّث تلقائياً'}
                   </span>
                 </div>
-                <p style={{ fontSize: 11, color: theme.subText, fontWeight: 600 }}>
-                  منصة المحاضرات والملخصات
-                </p>
+                <p>منصة المحاضرات والملخصات</p>
               </div>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <button
-                onClick={() => fetchDriveLive(true)}
-                className="action-btn"
-                style={{
-                  width: 38,
-                  height: 38,
-                  borderRadius: '50%',
-                  border: `1px solid ${theme.border}`,
-                  background: theme.surface,
-                  color: theme.accent,
-                  fontSize: 16,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
+              <button className="round-btn" onClick={() => fetchDriveLive(true)} aria-label="تحديث">
                 <span className={syncing ? 'spin-icon' : ''}>🔄</span>
               </button>
-
-              <button
-                onClick={() => setDark(!dark)}
-                className="action-btn"
-                style={{
-                  width: 38,
-                  height: 38,
-                  borderRadius: '50%',
-                  border: `1px solid ${theme.border}`,
-                  background: theme.surface,
-                  color: theme.text,
-                  fontSize: 16,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
+              <button className="round-btn" onClick={() => setDark(!dark)} aria-label="تبديل المظهر">
                 {dark ? '☀️' : '🌙'}
               </button>
             </div>
           </div>
-
-          <div
-            style={{
-              maxWidth: 700,
-              margin: '12px auto 0',
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: 8,
-              background: theme.surface,
-              padding: 5,
-              borderRadius: 16,
-              border: `1px solid ${theme.border}`,
-            }}
-          >
-            <button
-              onClick={() => setActiveTab('drive')}
-              style={{
-                padding: '9px 12px',
-                borderRadius: 12,
-                border: 'none',
-                background: activeTab === 'drive' ? theme.pillActiveBg : 'transparent',
-                color: activeTab === 'drive' ? theme.pillActiveText : theme.subText,
-                fontFamily: 'inherit',
-                fontWeight: 800,
-                fontSize: 13,
-                cursor: 'pointer',
-              }}
-            >
-              ☁️ المواد والمحاضرات
-            </button>
-
-            <button
-              onClick={() => setActiveTab('downloads')}
-              style={{
-                padding: '9px 12px',
-                borderRadius: 12,
-                border: 'none',
-                background: activeTab === 'downloads' ? theme.pillActiveBg : 'transparent',
-                color: activeTab === 'downloads' ? theme.pillActiveText : theme.subText,
-                fontFamily: 'inherit',
-                fontWeight: 800,
-                fontSize: 13,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-              }}
-            >
-              <span>📥 قسم التنزيلات</span>
-              {savedFiles.length > 0 && (
-                <span
-                  style={{
-                    background: activeTab === 'downloads' ? 'rgba(0,0,0,0.2)' : theme.folderBadge,
-                    color: activeTab === 'downloads' ? 'inherit' : theme.accent,
-                    padding: '1px 8px',
-                    borderRadius: 999,
-                    fontSize: 11,
-                  }}
-                >
-                  {savedFiles.length}
-                </span>
-              )}
-            </button>
-          </div>
         </header>
 
-        <main style={{ maxWidth: 700, margin: '18px auto', padding: '0 16px' }}>
+        <main className="main">
           {activeTab === 'drive' ? (
             <>
-              <div
-                style={{
-                  background: theme.surface,
-                  border: `1px solid ${theme.border}`,
-                  borderRadius: 20,
-                  padding: '16px 18px',
-                  marginBottom: 14,
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    marginBottom: 10,
-                  }}
-                >
+              <div className="card hero">
+                <div className="hero-top">
                   <div>
-                    <span style={{ fontSize: 11, color: theme.accent, fontWeight: 800 }}>
-                      المجلد الحالي
-                    </span>
-                    <h2 style={{ fontSize: 19, fontWeight: 900, marginTop: 2 }}>{current.name}</h2>
+                    <span className="eyebrow">المجلد الحالي</span>
+                    <h2>{current.name}</h2>
                   </div>
-
                   {stack.length > 1 && (
-                    <button
-                      onClick={() => navigateTo(stack.length - 2)}
-                      className="action-btn"
-                      style={{
-                        padding: '8px 15px',
-                        borderRadius: 999,
-                        border: `1px solid ${theme.border}`,
-                        background: theme.arrowBg,
-                        color: theme.text,
-                        fontFamily: 'inherit',
-                        fontWeight: 800,
-                        fontSize: 12,
-                        cursor: 'pointer',
-                      }}
-                    >
+                    <button className="pill-btn" onClick={() => navigateTo(stack.length - 2)}>
                       رجوع ↩
                     </button>
                   )}
                 </div>
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, fontSize: 12 }}>
+                <div className="crumbs">
                   {stack.map((step, i) => (
-                    <span key={i} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <span key={i} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                       <button
+                        className={`crumb ${i === stack.length - 1 ? 'active' : ''}`}
                         onClick={() => navigateTo(i)}
-                        style={{
-                          background: i === stack.length - 1 ? theme.folderBadge : 'transparent',
-                          color: i === stack.length - 1 ? theme.accent : theme.subText,
-                          border: 'none',
-                          padding: '3px 10px',
-                          borderRadius: 999,
-                          fontFamily: 'inherit',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                        }}
                       >
                         {step.name}
                       </button>
-                      {i < stack.length - 1 && <span style={{ color: theme.subText }}>/</span>}
+                      {i < stack.length - 1 && <span style={{ color: 'var(--sub)' }}>/</span>}
                     </span>
                   ))}
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: 8, marginBottom: 12, overflowX: 'auto' }}>
+              <div className="chips">
                 {[
                   { id: 'all', label: `الكل (${(current.children || []).length})` },
                   { id: 'folder', label: `المجلدات (${foldersCount})` },
                   { id: 'file', label: `الملفات (${filesCount})` },
-                ].map((tab) => {
-                  const active = filterType === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      onClick={() => setFilterType(tab.id)}
-                      style={{
-                        padding: '7px 16px',
-                        borderRadius: 999,
-                        border: `1px solid ${active ? theme.pillActiveBg : theme.border}`,
-                        background: active ? theme.pillActiveBg : theme.pillBg,
-                        color: active ? theme.pillActiveText : theme.subText,
-                        fontFamily: 'inherit',
-                        fontWeight: 800,
-                        fontSize: 12,
-                        cursor: 'pointer',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    className={`chip ${filterType === tab.id ? 'active' : ''}`}
+                    onClick={() => setFilterType(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </div>
 
-              <div style={{ marginBottom: 16 }}>
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={`🔍 ابحث عن مادة أو محاضرة داخل ${current.name}...`}
-                  style={{
-                    width: '100%',
-                    padding: '12px 16px',
-                    borderRadius: 15,
-                    border: `1px solid ${theme.border}`,
-                    background: theme.surface,
-                    color: theme.text,
-                    fontFamily: 'inherit',
-                    fontSize: 14,
-                    outline: 'none',
-                  }}
-                />
-              </div>
+              <input
+                type="text"
+                className="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={`🔍 ابحث عن مادة أو محاضرة داخل ${current.name}...`}
+              />
 
               {loading ? (
-                <div style={{ textAlign: 'center', padding: 50, color: theme.subText }}>
-                  <div style={{ fontSize: 30, marginBottom: 10 }} className="spin-icon">
-                    ⏳
-                  </div>
+                <div className="empty">
+                  <div className="big spin-icon">⏳</div>
                   <p style={{ fontWeight: 700 }}>جاري مزامنة المحاضرات من Drive...</p>
                 </div>
               ) : filtered.length === 0 ? (
-                <div
-                  style={{
-                    textAlign: 'center',
-                    padding: '45px 20px',
-                    background: theme.surface,
-                    borderRadius: 20,
-                    border: `1px solid ${theme.border}`,
-                    color: theme.subText,
-                  }}
-                >
-                  <div style={{ fontSize: 34, marginBottom: 8 }}>📂</div>
-                  <p style={{ fontSize: 15, fontWeight: 800, color: theme.text }}>
-                    لا توجد ملفات مطابقة هنا
-                  </p>
+                <div className="card empty">
+                  <div className="big">📂</div>
+                  <p className="t">لا توجد ملفات مطابقة هنا</p>
                 </div>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
+                <div className="list">
                   {filtered.map((item, idx) => {
                     if (item.type === 'folder') {
                       const isFolderDownloading = downloadingIds[item.id];
                       return (
-                        <div
-                          key={idx}
-                          className="hub-card animate-item"
-                          style={{
-                            padding: '14px 16px',
-                            borderRadius: 18,
-                            background: theme.surface,
-                            border: `1px solid ${theme.border}`,
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 10,
-                          }}
-                        >
+                        <div key={idx} className="item animate-item">
                           <div
+                            className="item-main"
                             onClick={() => {
                               setStack([...stack, item]);
                               setSearch('');
                               setFilterType('all');
                             }}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 13,
-                              flex: 1,
-                              cursor: 'pointer',
-                              minWidth: 0,
-                            }}
                           >
-                            <div
-                              style={{
-                                width: 46,
-                                height: 46,
-                                borderRadius: 14,
-                                background: theme.folderBadge,
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                fontSize: 22,
-                                flexShrink: 0,
-                              }}
-                            >
+                            <div className="icon-box" style={{ background: 'var(--accent-soft)' }}>
                               📁
                             </div>
                             <div style={{ minWidth: 0 }}>
-                              <div
-                                style={{
-                                  fontWeight: 800,
-                                  fontSize: 15,
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                  whiteSpace: 'nowrap',
-                                }}
-                              >
-                                {item.name}
-                              </div>
-                              <div style={{ fontSize: 12, color: theme.subText, marginTop: 2 }}>
-                                يحتوي على {(item.children || []).length} عناصر
-                              </div>
+                              <div className="item-title">{item.name}</div>
+                              <div className="item-sub">يحتوي على {(item.children || []).length} عناصر</div>
                             </div>
                           </div>
 
                           <button
+                            className="pill-btn soft"
                             onClick={(e) => {
                               e.stopPropagation();
                               saveEntireFolderOffline(item);
                             }}
                             disabled={isFolderDownloading}
-                            className="action-btn"
-                            style={{
-                              padding: '7px 12px',
-                              borderRadius: 999,
-                              border: `1px solid ${theme.border}`,
-                              background: theme.arrowBg,
-                              color: theme.accent,
-                              fontFamily: 'inherit',
-                              fontWeight: 800,
-                              fontSize: 11,
-                              cursor: 'pointer',
-                              whiteSpace: 'nowrap',
-                              flexShrink: 0,
-                            }}
                           >
                             {isFolderDownloading ? 'جاري الحفظ...' : 'تنزيل الكل 📥'}
                           </button>
@@ -1263,85 +1663,25 @@ export default function Home() {
                     const isBusy = downloadingIds[item.id];
 
                     return (
-                      <div
-                        key={idx}
-                        className="hub-card animate-item"
-                        style={{
-                          padding: '14px 16px',
-                          borderRadius: 18,
-                          background: theme.surface,
-                          border: `1px solid ${isSaved ? '#10b981' : theme.border}`,
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: 10,
-                        }}
-                      >
-                        <div
-                          onClick={() => handleOpenFile(item, false)}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 13,
-                            minWidth: 0,
-                            flex: 1,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <div
-                            style={{
-                              width: 46,
-                              height: 46,
-                              borderRadius: 14,
-                              background: `${meta.color}20`,
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              fontSize: 22,
-                              flexShrink: 0,
-                            }}
-                          >
+                      <div key={idx} className={`item animate-item ${isSaved ? 'saved' : ''}`}>
+                        <div className="item-main" onClick={() => handleOpenFile(item, false)}>
+                          <div className="icon-box" style={{ background: `${meta.color}22` }}>
                             {meta.icon}
                           </div>
                           <div style={{ minWidth: 0 }}>
-                            <div
-                              style={{
-                                fontWeight: 800,
-                                fontSize: 14,
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              {item.name}
-                            </div>
-                            <div style={{ fontSize: 11, color: theme.subText, marginTop: 2 }}>
-                              {meta.label} • اضغط للفتح
-                            </div>
+                            <div className="item-title">{item.name}</div>
+                            <div className="item-sub">{meta.label} • اضغط للفتح</div>
                           </div>
                         </div>
 
                         <button
+                          className={`pill-btn ${isSaved ? 'ok' : 'soft'}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             if (isSaved) setActiveTab('downloads');
                             else saveSingleFileOffline(item);
                           }}
                           disabled={isBusy}
-                          className="action-btn"
-                          style={{
-                            padding: '8px 13px',
-                            borderRadius: 999,
-                            border: 'none',
-                            background: isSaved ? theme.successBadge : theme.folderBadge,
-                            color: isSaved ? '#10b981' : theme.accent,
-                            fontFamily: 'inherit',
-                            fontWeight: 800,
-                            fontSize: 12,
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap',
-                            flexShrink: 0,
-                          }}
                         >
                           {isBusy ? '⏳...' : isSaved ? 'محفوظ ✓' : 'تنزيل 📥'}
                         </button>
@@ -1353,108 +1693,92 @@ export default function Home() {
             </>
           ) : (
             <div className="animate-item">
-              <div
-                style={{
-                  background: theme.surface,
-                  border: `1px solid ${theme.border}`,
-                  borderRadius: 20,
-                  padding: '16px 18px',
-                  marginBottom: 16,
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 10,
-                    marginBottom: 10,
-                  }}
-                >
+              <div className="card hero">
+                <div className="hero-top">
                   <div>
-                    <span style={{ fontSize: 11, color: '#10b981', fontWeight: 800 }}>
+                    <span className="eyebrow" style={{ color: 'var(--ok)' }}>
                       ⚡ متاح بدون إنترنت داخل التطبيق
                     </span>
-                    <h2 style={{ fontSize: 19, fontWeight: 900, marginTop: 2 }}>
+                    <h2>
                       {currentOfflineFolder === 'root'
                         ? 'قسم التنزيلات المحفوظة'
                         : currentFolderObj?.name || 'مجلد محفوظ'}
                     </h2>
                   </div>
 
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    {currentOfflineFolder !== 'root' && (
-                      <button
-                        onClick={() => setCurrentOfflineFolder(currentFolderObj?.parentId || 'root')}
-                        className="action-btn"
-                        style={{
-                          padding: '8px 14px',
-                          borderRadius: 999,
-                          border: `1px solid ${theme.border}`,
-                          background: theme.arrowBg,
-                          color: theme.text,
-                          fontFamily: 'inherit',
-                          fontWeight: 800,
-                          fontSize: 12,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        رجوع ↩
-                      </button>
-                    )}
-
+                  {currentOfflineFolder !== 'root' && (
                     <button
-                      onClick={() => setShowNewFolderInput(!showNewFolderInput)}
-                      className="action-btn"
-                      style={{
-                        padding: '8px 14px',
-                        borderRadius: 999,
-                        border: 'none',
-                        background: theme.accent,
-                        color: '#0b1120',
-                        fontFamily: 'inherit',
-                        fontWeight: 800,
-                        fontSize: 12,
-                        cursor: 'pointer',
-                      }}
+                      className="pill-btn"
+                      onClick={() => setCurrentOfflineFolder(currentFolderObj?.parentId || 'root')}
                     >
-                      + مجلد جديد
+                      رجوع ↩
                     </button>
-                  </div>
+                  )}
                 </div>
 
+                <div className="crumbs">
+                  <button
+                    className={`crumb ${currentOfflineFolder === 'root' ? 'active' : ''}`}
+                    onClick={() => setCurrentOfflineFolder('root')}
+                  >
+                    التنزيلات
+                  </button>
+                  {offlinePath.map((f, i) => (
+                    <span key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <span style={{ color: 'var(--sub)' }}>/</span>
+                      <button
+                        className={`crumb ${i === offlinePath.length - 1 ? 'active' : ''}`}
+                        onClick={() => setCurrentOfflineFolder(f.id)}
+                      >
+                        {f.name}
+                      </button>
+                    </span>
+                  ))}
+                </div>
+
+                <div className="actions-grid">
+                  <button
+                    className="cta primary"
+                    onClick={() => fileInputRef.current && fileInputRef.current.click()}
+                    disabled={uploading}
+                  >
+                    {uploading ? (
+                      <>
+                        <span className="spin-icon">⏳</span> جاري الرفع...
+                      </>
+                    ) : (
+                      <>⬆️ رفع ملف من جهازك</>
+                    )}
+                  </button>
+                  <button className="cta secondary" onClick={() => setShowNewFolderInput(!showNewFolderInput)}>
+                    📁 مجلد جديد
+                  </button>
+                </div>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept=".pdf,application/pdf,audio/*,image/*,video/*"
+                  onChange={handleUploadFiles}
+                  style={{ display: 'none' }}
+                />
+
                 {showNewFolderInput && (
-                  <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+                  <div className="new-folder-row">
                     <input
                       type="text"
+                      className="text-input"
                       value={newFolderName}
                       onChange={(e) => setNewFolderName(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && handleCreateCustomFolder()}
                       placeholder="اسم المجلد الجديد..."
-                      style={{
-                        flex: 1,
-                        padding: '10px 14px',
-                        borderRadius: 12,
-                        border: `1px solid ${theme.border}`,
-                        background: theme.arrowBg,
-                        color: theme.text,
-                        fontFamily: 'inherit',
-                        fontSize: 13,
-                        outline: 'none',
-                      }}
+                      autoFocus
                     />
                     <button
+                      className="cta primary"
+                      style={{ padding: '10px 20px', boxShadow: 'none' }}
                       onClick={handleCreateCustomFolder}
-                      style={{
-                        padding: '10px 18px',
-                        borderRadius: 12,
-                        border: 'none',
-                        background: '#10b981',
-                        color: '#fff',
-                        fontFamily: 'inherit',
-                        fontWeight: 800,
-                        fontSize: 13,
-                        cursor: 'pointer',
-                      }}
                     >
                       إنشاء
                     </button>
@@ -1463,89 +1787,35 @@ export default function Home() {
               </div>
 
               {visibleOfflineFolders.length === 0 && visibleOfflineFiles.length === 0 ? (
-                <div
-                  style={{
-                    textAlign: 'center',
-                    padding: '50px 20px',
-                    background: theme.surface,
-                    borderRadius: 20,
-                    border: `1px solid ${theme.border}`,
-                    color: theme.subText,
-                  }}
-                >
-                  <div style={{ fontSize: 38, marginBottom: 10 }}>📥</div>
-                  <p style={{ fontSize: 16, fontWeight: 800, color: theme.text, marginBottom: 6 }}>
-                    قسم التنزيلات فاضي حالياً
-                  </p>
-                  <p style={{ fontSize: 13, lineHeight: 1.6 }}>
-                    اضغط على <strong>"تنزيل 📥"</strong> جنب أي محاضرة وهتتحفظ هنا تفتحها من غير نت!
+                <div className="card empty">
+                  <div className="big">📥</div>
+                  <p className="t">المجلد فاضي حالياً</p>
+                  <p style={{ fontSize: 13, lineHeight: 1.7 }}>
+                    اضغط <strong>"رفع ملف من جهازك"</strong> لإضافة PDF من موبايلك هنا،
+                    <br />
+                    أو نزّل أي محاضرة من قسم المواد وهتتحفظ تفتحها من غير نت!
                   </p>
                 </div>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
+                <div className="list">
                   {visibleOfflineFolders.map((fld) => {
                     const countInside = savedFiles.filter((f) => f.folderId === fld.id).length;
+                    const subCount = savedFolders.filter((f) => f.parentId === fld.id).length;
                     return (
-                      <div
-                        key={fld.id}
-                        className="hub-card"
-                        style={{
-                          padding: '14px 16px',
-                          borderRadius: 18,
-                          background: theme.surface,
-                          border: `1px solid ${theme.border}`,
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: 10,
-                        }}
-                      >
-                        <div
-                          onClick={() => setCurrentOfflineFolder(fld.id)}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 13,
-                            flex: 1,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <div
-                            style={{
-                              width: 46,
-                              height: 46,
-                              borderRadius: 14,
-                              background: theme.folderBadge,
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              fontSize: 22,
-                            }}
-                          >
+                      <div key={fld.id} className="item animate-item">
+                        <div className="item-main" onClick={() => setCurrentOfflineFolder(fld.id)}>
+                          <div className="icon-box" style={{ background: 'var(--accent-soft)' }}>
                             📁
                           </div>
-                          <div>
-                            <div style={{ fontWeight: 800, fontSize: 15 }}>{fld.name}</div>
-                            <div style={{ fontSize: 12, color: theme.subText }}>
-                              {countInside} ملفات محفوظة أوفلاين
+                          <div style={{ minWidth: 0 }}>
+                            <div className="item-title">{fld.name}</div>
+                            <div className="item-sub">
+                              {countInside} ملفات{subCount > 0 ? ` • ${subCount} مجلدات` : ''}
                             </div>
                           </div>
                         </div>
 
-                        <button
-                          onClick={() => handleDeleteOfflineFolder(fld.id)}
-                          style={{
-                            padding: '7px 12px',
-                            borderRadius: 999,
-                            border: 'none',
-                            background: 'rgba(239, 68, 68, 0.14)',
-                            color: '#ef4444',
-                            fontFamily: 'inherit',
-                            fontWeight: 800,
-                            fontSize: 11,
-                            cursor: 'pointer',
-                          }}
-                        >
+                        <button className="pill-btn danger" onClick={() => handleDeleteOfflineFolder(fld.id)}>
                           حذف 🗑️
                         </button>
                       </div>
@@ -1556,134 +1826,42 @@ export default function Home() {
                     const meta = getFileIcon(fileObj.name);
                     const sizeMB = fileObj.size ? (fileObj.size / (1024 * 1024)).toFixed(1) + ' MB' : '';
                     return (
-                      <div
-                        key={fileObj.id}
-                        className="hub-card"
-                        style={{
-                          padding: '14px 16px',
-                          borderRadius: 18,
-                          background: theme.surface,
-                          border: `1px solid ${theme.border}`,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 10,
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 10,
-                          }}
-                        >
-                          <div
-                            onClick={() => handleOpenFile(fileObj, true)}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 13,
-                              minWidth: 0,
-                              flex: 1,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            <div
-                              style={{
-                                width: 44,
-                                height: 44,
-                                borderRadius: 14,
-                                background: `${meta.color}20`,
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                fontSize: 21,
-                                flexShrink: 0,
-                              }}
-                            >
+                      <div key={fileObj.id} className="item item-col animate-item">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                          <div className="item-main" onClick={() => handleOpenFile(fileObj, true)}>
+                            <div className="icon-box" style={{ background: `${meta.color}22` }}>
                               {meta.icon}
                             </div>
                             <div style={{ minWidth: 0 }}>
-                              <div
-                                style={{
-                                  fontWeight: 800,
-                                  fontSize: 14,
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                  whiteSpace: 'nowrap',
-                                }}
-                              >
-                                {fileObj.name}
-                              </div>
-                              <div style={{ fontSize: 11, color: '#10b981', fontWeight: 700 }}>
-                                محفوظ أوفلاين {sizeMB && `• ${sizeMB}`}
+                              <div className="item-title">{fileObj.name}</div>
+                              <div className="item-sub" style={{ color: 'var(--ok)', fontWeight: 700 }}>
+                                {fileObj.uploaded ? 'مرفوع من جهازك' : 'محفوظ أوفلاين'}
+                                {sizeMB && ` • ${sizeMB}`}
                               </div>
                             </div>
                           </div>
 
-                          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                            <button
-                              onClick={() => handleOpenFile(fileObj, true)}
-                              style={{
-                                padding: '7px 13px',
-                                borderRadius: 999,
-                                border: 'none',
-                                background: theme.folderBadge,
-                                color: theme.accent,
-                                fontFamily: 'inherit',
-                                fontWeight: 800,
-                                fontSize: 12,
-                                cursor: 'pointer',
-                              }}
-                            >
+                          <div className="item-actions">
+                            <button className="pill-btn soft" onClick={() => handleOpenFile(fileObj, true)}>
                               فتح 📖
                             </button>
-
                             <button
+                              className="pill-btn danger"
                               onClick={() => handleDeleteOfflineFile(fileObj.id)}
-                              style={{
-                                padding: '7px 10px',
-                                borderRadius: 999,
-                                border: 'none',
-                                background: 'rgba(239, 68, 68, 0.14)',
-                                color: '#ef4444',
-                                fontFamily: 'inherit',
-                                fontWeight: 800,
-                                fontSize: 12,
-                                cursor: 'pointer',
-                              }}
+                              aria-label="حذف"
                             >
                               🗑️
                             </button>
                           </div>
                         </div>
 
-                        {savedFolders.length > 0 && (
-                          <div
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'flex-end',
-                              gap: 8,
-                              borderTop: `1px solid ${theme.border}`,
-                              paddingTop: 8,
-                              fontSize: 11,
-                              color: theme.subText,
-                            }}
-                          >
+                        {(savedFolders.length > 0 || fileObj.folderId !== 'root') && (
+                          <div className="move-row">
                             <span>نقل إلى مجلد:</span>
                             <select
+                              className="select"
                               value={fileObj.folderId}
                               onChange={(e) => handleMoveSavedFile(fileObj, e.target.value)}
-                              style={{
-                                background: theme.arrowBg,
-                                color: theme.text,
-                                border: `1px solid ${theme.border}`,
-                                borderRadius: 8,
-                                padding: '3px 8px',
-                                fontFamily: 'inherit',
-                                fontSize: 11,
-                              }}
                             >
                               <option value="root">الرئيسية (التنزيلات)</option>
                               {savedFolders.map((f) => (
@@ -1702,6 +1880,24 @@ export default function Home() {
             </div>
           )}
         </main>
+
+        <nav className="bottom-nav">
+          <button
+            className={`nav-btn ${activeTab === 'drive' ? 'active' : ''}`}
+            onClick={() => setActiveTab('drive')}
+          >
+            <span>☁️</span>
+            <span>المواد والمحاضرات</span>
+          </button>
+          <button
+            className={`nav-btn ${activeTab === 'downloads' ? 'active' : ''}`}
+            onClick={() => setActiveTab('downloads')}
+          >
+            <span>📥</span>
+            <span>التنزيلات</span>
+            {savedFiles.length > 0 && <span className="nav-count">{savedFiles.length}</span>}
+          </button>
+        </nav>
       </div>
     </>
   );
