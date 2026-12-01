@@ -126,7 +126,6 @@ const AI_ACTION_LABELS = {
   exam: 'امتحان متوقع',
 };
 
-// الوسم القصير الذي يظهر في قائمة التنزيلات لكل نوع نتيجة
 const AI_KIND_TAGS = {
   summary: { tag: 'ملخص', icon: '📘', color: '#38bdf8' },
   explain: { tag: 'شرح', icon: '💡', color: '#fbbf24' },
@@ -134,11 +133,9 @@ const AI_KIND_TAGS = {
   exam: { tag: 'امتحان', icon: '📝', color: '#fb7185' },
 };
 
-// امتدادات/أنواع الملفات المسموح برفعها (txt مضافة هنا)
 const ALLOWED_UPLOAD_EXT = /\.(pdf|txt|mp3|wav|m4a|ogg|png|jpe?g|webp|mp4|webm|mkv)$/i;
 const ALLOWED_UPLOAD_MIME = /^(application\/pdf|text\/plain|audio\/|image\/|video\/)/i;
 function isAllowedUpload(file) {
-  // بعض متصفحات أندرويد تُرجع file.type فارغاً، فنعتمد على الامتداد أيضاً
   return ALLOWED_UPLOAD_EXT.test(file.name || '') || ALLOWED_UPLOAD_MIME.test(file.type || '');
 }
 
@@ -521,6 +518,7 @@ export default function Home() {
   const [showNewFolderInput, setShowNewFolderInput] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
 
   // حالات قسم المكتبة (GitHub PDFs)
   const [libraryStack, setLibraryStack] = useState([{ name: 'المكتبة', path: 'pdfs', items: [] }]);
@@ -545,8 +543,19 @@ export default function Home() {
   const fileInputRef = useRef(null);
 
   const showToast = (msg, type = 'info') => {
-    setToast({ msg, type });
-    setTimeout(() => setToast(null), 3200);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    const duration = type === 'warn' ? 6500 : 3800;
+    setToast({ msg, type, closing: false });
+    toastTimerRef.current = setTimeout(() => {
+      setToast((prev) => (prev ? { ...prev, closing: true } : null));
+      toastTimerRef.current = setTimeout(() => setToast(null), 350);
+    }, duration);
+  };
+
+  const dismissToast = () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast((prev) => (prev ? { ...prev, closing: true } : null));
+    toastTimerRef.current = setTimeout(() => setToast(null), 250);
   };
 
   const loadOfflineVault = async () => {
@@ -586,8 +595,11 @@ export default function Home() {
             .split('/')
             .map(encodeURIComponent)
             .join('/')}`;
-    const res = await fetch(`${GITHUB_LIBRARY_API}${subPath}?t=${Date.now()}`);
+    const res = await fetch(`${GITHUB_LIBRARY_API}${subPath}`);
     if (!res.ok) {
+      if (res.status === 403) {
+        throw new Error('تم الوصول للحد المؤقت لطلبات GitHub على هذه الشبكة — جرب بعد قليل أو بدّل الشبكة');
+      }
       if (res.status === 404) {
         throw new Error('مجلد pdfs غير ظاهر (تأكد أن المستودع Public على GitHub وأن الملفات محفوظة بـ Commit)');
       }
@@ -641,7 +653,7 @@ export default function Home() {
           return next;
         });
       }
-      if (forceRefresh) showToast('✅ تم تحديث المكتبة!', 'success');
+      if (forceRefresh) showToast('تم تحديث المكتبة بنجاح!', 'success');
     } catch (err) {
       setLibraryError(err.message || 'تعذر تحميل محتويات المكتبة');
       try {
@@ -661,7 +673,7 @@ export default function Home() {
           }
         }
       } catch (e) {}
-      if (forceRefresh) showToast('⚠️ ' + (err.message || 'تعذر تحديث المكتبة حالياً'), 'warn');
+      if (forceRefresh) showToast(err.message || 'تعذر تحديث المكتبة حالياً', 'warn');
     } finally {
       setLibraryLoading(false);
     }
@@ -674,11 +686,11 @@ export default function Home() {
       return;
     }
     if (!item.download_url) {
-      showToast('⚠️ رابط الملف غير متوفر', 'warn');
+      showToast('رابط الملف غير متوفر', 'warn');
       return;
     }
     setDownloadingIds((prev) => ({ ...prev, [item.id]: true }));
-    showToast(`⏳ جاري فتح "${item.name}"...`);
+    showToast(`جاري فتح "${item.name}"...`);
     try {
       const res = await fetch(item.download_url);
       if (!res.ok) throw new Error('فشل تحميل الملف');
@@ -698,7 +710,7 @@ export default function Home() {
         isGithub: true,
       });
     } catch (err) {
-      showToast('❌ تعذر فتح الملف، تأكد من الاتصال بالإنترنت', 'warn');
+      showToast('تعذر فتح الملف، تأكد من الاتصال بالإنترنت', 'warn');
     } finally {
       setDownloadingIds((prev) => {
         const copy = { ...prev };
@@ -710,11 +722,11 @@ export default function Home() {
 
   const saveGithubFileOffline = async (item) => {
     if (!item.download_url && !item.blob) {
-      showToast('⚠️ رابط الملف غير متوفر', 'warn');
+      showToast('رابط الملف غير متوفر', 'warn');
       return false;
     }
     setDownloadingIds((prev) => ({ ...prev, [item.id]: true }));
-    showToast(`⏳ جاري حفظ "${item.name}" في التنزيلات...`);
+    showToast(`جاري حفظ "${item.name}" في التنزيلات...`);
     try {
       let blob = item.blob;
       if (!blob) {
@@ -732,10 +744,10 @@ export default function Home() {
         savedAt: Date.now(),
       });
       await loadOfflineVault();
-      showToast(`📥 تم حفظ "${item.name}" في قسم التنزيلات!`, 'success');
+      showToast(`تم حفظ "${item.name}" في قسم التنزيلات!`, 'success');
       return true;
     } catch (err) {
-      showToast(`❌ تعذر حفظ "${item.name}"`, 'warn');
+      showToast(`تعذر حفظ "${item.name}"`, 'warn');
       return false;
     } finally {
       setDownloadingIds((prev) => {
@@ -765,13 +777,13 @@ export default function Home() {
       setTree(sorted);
       localStorage.setItem('daftary_tree_cache', JSON.stringify(sorted));
       setIsOfflineMode(false);
-      if (manual) showToast('✅ تم تحديث أحدث المحاضرات من الدرايف!', 'success');
+      if (manual) showToast('تم تحديث أحدث المحاضرات من الدرايف!', 'success');
     } catch (e) {
       const cached = localStorage.getItem('daftary_tree_cache');
       if (cached) setTree(JSON.parse(cached));
       setIsOfflineMode(true);
       setActiveTab('downloads');
-      if (manual) showToast('⚠️ لا يوجد إنترنت — تم فتح قسم التنزيلات', 'warn');
+      if (manual) showToast('لا يوجد إنترنت — تم فتح قسم التنزيلات', 'warn');
     } finally {
       setLoading(false);
       setSyncing(false);
@@ -808,7 +820,7 @@ export default function Home() {
     } catch (e) {}
 
     loadOfflineVault();
-    loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, true, false);
+    loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, false, false);
     const cached = localStorage.getItem('daftary_tree_cache');
     if (cached) {
       const parsed = JSON.parse(cached);
@@ -857,11 +869,11 @@ export default function Home() {
 
   const saveSingleFileOffline = async (fileItem, targetFolderId = 'root', silent = false) => {
     if (!fileItem.id || scriptUrls.length === 0) {
-      if (!silent) showToast('⚠️ تأكد من الاتصال بالإنترنت أولاً', 'warn');
+      if (!silent) showToast('تأكد من الاتصال بالإنترنت أولاً', 'warn');
       return false;
     }
     setDownloadingIds((prev) => ({ ...prev, [fileItem.id]: true }));
-    if (!silent) showToast(`⏳ جاري حفظ "${fileItem.name}" داخل التطبيق...`);
+    if (!silent) showToast(`جاري حفظ "${fileItem.name}" داخل التطبيق...`);
 
     try {
       const apiUrl = `${scriptUrls[0]}?fileId=${encodeURIComponent(fileItem.id)}`;
@@ -886,10 +898,10 @@ export default function Home() {
       });
 
       await loadOfflineVault();
-      if (!silent) showToast(`📥 تم حفظ "${fileItem.name}" في قسم التنزيلات!`, 'success');
+      if (!silent) showToast(`تم حفظ "${fileItem.name}" في قسم التنزيلات!`, 'success');
       return true;
     } catch (e) {
-      if (!silent) showToast(`❌ تعذر حفظ "${fileItem.name}"`, 'warn');
+      if (!silent) showToast(`تعذر حفظ "${fileItem.name}"`, 'warn');
       return false;
     } finally {
       setDownloadingIds((prev) => {
@@ -914,7 +926,7 @@ export default function Home() {
     const filesInside = children.filter((c) => c.type === 'file');
     const foldersInside = children.filter((c) => c.type === 'folder');
 
-    showToast(`📦 جاري تنزيل محتويات "${folderItem.name}" داخل التطبيق...`);
+    showToast(`جاري تنزيل محتويات "${folderItem.name}" داخل التطبيق...`);
     setDownloadingIds((prev) => ({ ...prev, [newOfflineFolderId]: true }));
 
     let count = 0;
@@ -930,7 +942,7 @@ export default function Home() {
       delete copy[newOfflineFolderId];
       return copy;
     });
-    showToast(`✅ تم حفظ مجلد "${folderItem.name}" (${count} ملفات) في التنزيلات!`, 'success');
+    showToast(`تم حفظ مجلد "${folderItem.name}" (${count} ملفات) في التنزيلات!`, 'success');
   };
 
   const handleUploadFiles = async (e) => {
@@ -965,11 +977,11 @@ export default function Home() {
     await loadOfflineVault();
     setUploading(false);
     if (rejected > 0) {
-      showToast(`⚠️ تم رفع ${ok} وتجاهل ${rejected} (نوع غير مدعوم)`, 'warn');
+      showToast(`تم رفع ${ok} وتجاهل ${rejected} (نوع غير مدعوم)`, 'warn');
     } else if (ok === files.length) {
-      showToast(`✅ تم رفع ${ok} ${ok === 1 ? 'ملف' : 'ملفات'} إلى هذا المجلد`, 'success');
+      showToast(`تم رفع ${ok} ${ok === 1 ? 'ملف' : 'ملفات'} إلى هذا المجلد`, 'success');
     } else {
-      showToast(`⚠️ تم رفع ${ok} من ${files.length} ملفات فقط`, 'warn');
+      showToast(`تم رفع ${ok} من ${files.length} ملفات فقط`, 'warn');
     }
   };
 
@@ -1010,19 +1022,19 @@ export default function Home() {
     setNewFolderName('');
     setShowNewFolderInput(false);
     await loadOfflineVault();
-    showToast(`📁 تم إنشاء مجلد "${trimmed}"`, 'success');
+    showToast(`تم إنشاء مجلد "${trimmed}"`, 'success');
   };
 
   const handleMoveSavedFile = async (fileObj, newFolderId) => {
     await dbPut('files', { ...fileObj, folderId: newFolderId });
     await loadOfflineVault();
-    showToast('✅ تم نقل الملف للمجلد بنجاح', 'success');
+    showToast('تم نقل الملف للمجلد بنجاح', 'success');
   };
 
   const handleDeleteOfflineFile = async (id) => {
     await dbDelete('files', id);
     await loadOfflineVault();
-    showToast('🗑️ تم حذف الملف من التنزيلات');
+    showToast('تم حذف الملف من التنزيلات');
   };
 
   const handleDeleteOfflineFolder = async (folderId) => {
@@ -1037,7 +1049,7 @@ export default function Home() {
     }
     if (ids.includes(currentOfflineFolder)) setCurrentOfflineFolder('root');
     await loadOfflineVault();
-    showToast('🗑️ تم حذف المجلد ومحتوياته');
+    showToast('تم حذف المجلد ومحتوياته');
   };
 
   // ===== دوال قسم الذكاء الاصطناعي =====
@@ -1083,14 +1095,14 @@ export default function Home() {
 
       const text = await extractTextFromPdfBlob(pdfBlob);
       if (!text || text.length < 25) {
-        showToast('⚠️ الملف عبارة عن صور سكان فقط وليس نصاً قابلاً للقراءة', 'warn');
+        showToast('الملف عبارة عن صور سكان فقط وليس نصاً قابلاً للقراءة', 'warn');
         setAiExtractedText('');
       } else {
         setAiExtractedText(text);
-        showToast('✅ المحاضرة جاهزة للمساعد الذكي!', 'success');
+        showToast('المحاضرة جاهزة للمساعد الذكي!', 'success');
       }
     } catch (err) {
-      showToast('❌ ' + (err.message || 'تعذر قراءة محتوى المحاضرة'), 'warn');
+      showToast(err.message || 'تعذر قراءة محتوى المحاضرة', 'warn');
     } finally {
       setAiExtracting(false);
     }
@@ -1115,18 +1127,18 @@ export default function Home() {
 
   const handleRunAiAction = async (action) => {
     if (!aiSelectedLecture || !aiExtractedText) {
-      showToast('⚠️ اختر محاضرة PDF قابلة للقراءة أولاً', 'warn');
+      showToast('اختر محاضرة PDF قابلة للقراءة أولاً', 'warn');
       return;
     }
     if (aiGenerating) return;
 
     if (action === 'custom') {
       if (!aiCustomQuestion.trim()) {
-        showToast('⚠️ اكتب سؤالك أولاً', 'warn');
+        showToast('اكتب سؤالك أولاً', 'warn');
         return;
       }
       if (aiUsedToday >= DAILY_AI_LIMIT) {
-        showToast('⚠️ خلّصت الـ 5 أسئلة المخصصة النهاردة — استخدم زرار النسخ لـ ChatGPT أو Gemini', 'warn');
+        showToast('خلّصت الـ 5 أسئلة المخصصة النهاردة — استخدم زرار النسخ لـ ChatGPT أو Gemini', 'warn');
         return;
       }
     }
@@ -1161,7 +1173,7 @@ export default function Home() {
         incrementDailyUsage();
       }
     } catch (err) {
-      showToast('❌ ' + (err.message || 'تعذر الحصول على رد، جرب النسخ إلى ChatGPT أو Gemini'), 'warn');
+      showToast(err.message || 'تعذر الحصول على رد، جرب النسخ إلى ChatGPT أو Gemini', 'warn');
     } finally {
       setAiGenerating(false);
     }
@@ -1188,12 +1200,10 @@ export default function Home() {
       ].join('\r\n');
 
       const body = aiResponse.replace(/\r?\n/g, '\r\n');
-      // BOM (\uFEFF) يضمن ظهور العربي سليماً لو فتحت الملف خارج التطبيق
       const blob = new Blob(['\uFEFF' + header + body + '\r\n'], {
         type: 'text/plain;charset=utf-8',
       });
 
-      // اسم داخلي غير مكرر داخل نفس المجلد
       const baseName = `${sanitizeFileName(lectureName.replace(/\.pdf$/i, ''))}_${aiResultAction}`;
       let fileName = `${baseName}.txt`;
       let n = 2;
@@ -1204,12 +1214,12 @@ export default function Home() {
       await dbPut('files', {
         id: 'ai_' + savedAt + '_' + Math.random().toString(36).slice(2, 8),
         name: fileName,
-        title, // عنوان واضح: اسم المحاضرة + نوع الخيار
-        kind: aiResultAction, // summary | explain | quiz | exam
+        title,
+        kind: aiResultAction,
         kindLabel: label,
-        kindTag: kindInfo.tag, // ملخص / شرح / كويز / امتحان
+        kindTag: kindInfo.tag,
         lectureName,
-        content: aiResponse, // نص النتيجة الكامل
+        content: aiResponse,
         mimeType: 'text/plain',
         blob,
         size: blob.size,
@@ -1219,9 +1229,9 @@ export default function Home() {
       });
 
       await loadOfflineVault();
-      showToast(`💾 تم حفظ \"${title}\" في قسم التنزيلات`, 'success');
+      showToast(`تم حفظ "${title}" في قسم التنزيلات`, 'success');
     } catch (e) {
-      showToast('❌ تعذر حفظ النتيجة', 'warn');
+      showToast('تعذر حفظ النتيجة', 'warn');
     }
   };
 
@@ -1236,11 +1246,11 @@ export default function Home() {
     try {
       await navigator.clipboard.writeText(payload);
       showToast(
-        `📋 تم نسخ المحاضرة! اعمل لصق (Paste) داخل ${target === 'chatgpt' ? 'ChatGPT' : 'Gemini'}`,
+        `تم نسخ المحاضرة! اعمل لصق (Paste) داخل ${target === 'chatgpt' ? 'ChatGPT' : 'Gemini'}`,
         'success'
       );
     } catch (e) {
-      showToast('⚠️ افتح الموقع واعمل لصق للنص', 'warn');
+      showToast('افتح الموقع واعمل لصق للنص', 'warn');
     }
 
     const url = target === 'chatgpt' ? 'https://chatgpt.com/' : 'https://gemini.google.com/app';
@@ -1405,7 +1415,7 @@ export default function Home() {
       </Head>
 
       <style jsx global>{`
-- {
+        * {
           box-sizing: border-box;
           margin: 0;
           padding: 0;
@@ -1484,6 +1494,26 @@ export default function Home() {
           to {
             opacity: 1;
             transform: translateY(0);
+          }
+        }
+        @keyframes toastPopIn {
+          from {
+            opacity: 0;
+            transform: translate(-50%, -44%) scale(0.92);
+          }
+          to {
+            opacity: 1;
+            transform: translate(-50%, -50%) scale(1);
+          }
+        }
+        @keyframes toastFadeOut {
+          from {
+            opacity: 1;
+            transform: translate(-50%, -50%) scale(1);
+          }
+          to {
+            opacity: 0;
+            transform: translate(-50%, -56%) scale(0.95);
           }
         }
         @keyframes spin {
@@ -1993,24 +2023,58 @@ export default function Home() {
           color: var(--accent);
         }
 
-        /* Toast */
+        /* Toast (Full-screen visible banner card) */
+        .toast-backdrop {
+          position: fixed;
+          inset: 0;
+          z-index: 199;
+          background: rgba(7, 10, 24, 0.35);
+          backdrop-filter: blur(2px);
+          -webkit-backdrop-filter: blur(2px);
+        }
         .toast {
           position: fixed;
-          bottom: 92px;
+          top: 50%;
           left: 50%;
-          transform: translateX(-50%);
+          transform: translate(-50%, -50%);
           z-index: 200;
           color: #fff;
-          padding: 11px 20px;
-          border-radius: 999px;
+          padding: 20px 22px;
+          border-radius: 24px;
+          border: 1px solid rgba(255, 255, 255, 0.2);
+          font-weight: 800;
+          font-size: 15px;
+          line-height: 1.75;
+          text-align: center;
+          box-shadow: 0 22px 55px rgba(0, 0, 0, 0.65);
+          white-space: normal;
+          word-break: break-word;
+          width: min(440px, 92vw);
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 10px;
+          cursor: pointer;
+          animation: toastPopIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        .toast.closing {
+          animation: toastFadeOut 0.28s ease forwards;
+        }
+        .toast-icon {
+          width: 52px;
+          height: 52px;
+          border-radius: 18px;
+          background: rgba(255, 255, 255, 0.18);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 28px;
+        }
+        .toast-hint {
+          font-size: 11px;
           font-weight: 700;
-          font-size: 13px;
-          box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-          white-space: nowrap;
-          max-width: 92vw;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          animation: fadeSlideUp 0.25s ease both;
+          opacity: 0.85;
+          margin-top: 2px;
         }
 
         /* Viewer */
@@ -2160,15 +2224,27 @@ export default function Home() {
 
       <div className="app" dir="rtl" data-theme={dark ? 'dark' : 'light'}>
         {toast && (
-          <div
-            className="toast"
-            style={{
-              background:
-                toast.type === 'success' ? '#059669' : toast.type === 'warn' ? '#d97706' : '#1e2442',
-            }}
-          >
-            {toast.msg}
-          </div>
+          <>
+            <div className="toast-backdrop" onClick={dismissToast} />
+            <div
+              className={`toast ${toast.closing ? 'closing' : ''}`}
+              onClick={dismissToast}
+              style={{
+                background:
+                  toast.type === 'success'
+                    ? 'linear-gradient(135deg, #059669, #047857)'
+                    : toast.type === 'warn'
+                    ? 'linear-gradient(135deg, #d97706, #b45309)'
+                    : 'linear-gradient(135deg, #1e2442, #11162e)',
+              }}
+            >
+              <div className="toast-icon">
+                {toast.type === 'success' ? '✅' : toast.type === 'warn' ? '⚠️' : 'ℹ️'}
+              </div>
+              <div>{toast.msg}</div>
+              <div className="toast-hint">اضغط في أي مكان للإغلاق</div>
+            </div>
+          </>
         )}
 
         {activeFile && (
@@ -2900,7 +2976,6 @@ export default function Home() {
                 </>
               ) : (
                 <>
-                  {/* الـ 4 أزرار الجاهزة المحفوظة في الشيت */}
                   <div className="card ai-box">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span className="eyebrow">⚡ أوامر جاهزة للمحاضرة</span>
@@ -2929,7 +3004,6 @@ export default function Home() {
                     </div>
                   </div>
 
-                  {/* الأسئلة المخصصة بحد يومي 5 أسئلة */}
                   <div className="card ai-box">
                     <div
                       style={{
@@ -2986,7 +3060,6 @@ export default function Home() {
                     </div>
                   </div>
 
-                  {/* زرار النسخ السريع لـ ChatGPT و Gemini */}
                   <div className="card ai-box">
                     <span className="eyebrow">🚀 متابعة بلا حدود خارج التطبيق</span>
                     <p style={{ fontSize: 12, color: 'var(--sub)', marginTop: 4 }}>
@@ -3010,7 +3083,6 @@ export default function Home() {
                     </div>
                   </div>
 
-                  {/* عرض نتيجة الذكاء الاصطناعي */}
                   {aiGenerating && (
                     <div className="card empty">
                       <div className="big spin-icon">🤖</div>
@@ -3051,7 +3123,7 @@ export default function Home() {
                             className="pill-btn soft"
                             onClick={() => {
                               navigator.clipboard?.writeText(aiResponse);
-                              showToast('📋 تم نسخ الإجابة!', 'success');
+                              showToast('تم نسخ الإجابة!', 'success');
                             }}
                           >
                             نسخ النتيجة 📋
@@ -3088,7 +3160,7 @@ export default function Home() {
             onClick={() => {
               setActiveTab('library');
               if (libraryStack[0]?.items?.length === 0) {
-                loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, true, false);
+                loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, false, false);
               }
             }}
           >
