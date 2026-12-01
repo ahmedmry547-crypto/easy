@@ -692,7 +692,7 @@ export default function Home() {
     }
   };
 
-  // ===== دوال قسم المكتبة (GitHub) =====
+  // ===== دوال قسم المكتبة (GitHub PDFs فقط) =====
   const fetchGithubLibraryPath = async (path = 'pdfs', forceRefresh = false) => {
     const cacheKey = `daftary_gh_lib_${path}`;
     if (!forceRefresh) {
@@ -705,7 +705,7 @@ export default function Home() {
             Array.isArray(parsed.items) &&
             parsed.items.length > 0
           ) {
-            return parsed.items;
+            return parsed.items.filter((it) => !it.name?.includes('فيديوهات'));
           }
         }
       } catch (e) {}
@@ -735,6 +735,7 @@ export default function Home() {
     const items = rawList
       .filter((entry) => {
         if (entry.name.startsWith('.')) return false;
+        if (entry.name.includes('فيديوهات')) return false;
         if (entry.type === 'dir') return true;
         return entry.type === 'file' && entry.name.toLowerCase().endsWith('.pdf');
       })
@@ -785,12 +786,13 @@ export default function Home() {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed.items)) {
+            const cleanItems = parsed.items.filter((it) => !it.name?.includes('فيديوهات'));
             if (pushToStack) {
-              setLibraryStack((prev) => [...prev, { name: targetName, path: targetPath, items: parsed.items }]);
+              setLibraryStack((prev) => [...prev, { name: targetName, path: targetPath, items: cleanItems }]);
             } else {
               setLibraryStack((prev) => {
                 const next = [...prev];
-                next[next.length - 1] = { name: targetName, path: targetPath, items: parsed.items };
+                next[next.length - 1] = { name: targetName, path: targetPath, items: cleanItems };
                 return next;
               });
             }
@@ -928,7 +930,6 @@ export default function Home() {
     const rawList = await res.json();
     if (!Array.isArray(rawList)) return [];
 
-    // لو الفولدر ده جواه ملف links.json اقرأه وحوّله لقائمة فيديوهات
     const linksEntry = rawList.find(
       (entry) => entry.type === 'file' && entry.name.toLowerCase() === 'links.json'
     );
@@ -950,7 +951,6 @@ export default function Home() {
       }
     }
 
-    // قراءة الفولدرات (في الرئيسية يجيب فولدرات الفيديوهات بس، وجواها يجيب أي ترم أو مادة تلقائياً)
     const folderItems = rawList
       .filter((entry) => {
         if (entry.name.startsWith('.') || entry.type !== 'dir') return false;
@@ -1603,8 +1603,10 @@ export default function Home() {
 
   const currentLibrary = libraryStack[libraryStack.length - 1] || { name: 'المكتبة', path: 'pdfs', items: [] };
   const filteredLibraryItems = useMemo(() => {
-    return (currentLibrary.items || []).filter((item) =>
-      item.name.toLowerCase().includes(librarySearch.toLowerCase())
+    return (currentLibrary.items || []).filter(
+      (item) =>
+        !item.name?.includes('فيديوهات') &&
+        item.name.toLowerCase().includes(librarySearch.toLowerCase())
     );
   }, [currentLibrary, librarySearch]);
 
@@ -2428,16 +2430,16 @@ export default function Home() {
         /* Bottom nav */
         .bottom-nav {
           position: fixed;
-          bottom: 14px;
+          bottom: 12px;
           left: 50%;
           transform: translateX(-50%);
-          width: min(560px, calc(100vw - 20px));
+          width: min(560px, calc(100vw - 16px));
           z-index: 40;
           display: grid;
-          grid-template-columns: repeat(5, 1fr);
-          gap: 4px;
-          padding: 6px;
-          border-radius: 24px;
+          grid-template-columns: repeat(5, minmax(0, 1fr));
+          gap: 3px;
+          padding: 5px;
+          border-radius: 22px;
           background: var(--nav-bg);
           backdrop-filter: blur(18px);
           -webkit-backdrop-filter: blur(18px);
@@ -2445,31 +2447,48 @@ export default function Home() {
           box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4);
         }
         .nav-btn {
-          padding: 10px 4px;
-          border-radius: 19px;
+          position: relative;
+          padding: 7px 2px;
+          border-radius: 17px;
           border: none;
           background: transparent;
           color: var(--sub);
           font-weight: 800;
-          font-size: 11px;
+          font-size: 10px;
+          line-height: 1.2;
           cursor: pointer;
           display: flex;
+          flex-direction: column;
           align-items: center;
           justify-content: center;
-          gap: 4px;
+          gap: 3px;
           transition: all 0.2s ease;
+          min-width: 0;
+        }
+        .nav-icon {
+          font-size: 16px;
+          line-height: 1;
+        }
+        .nav-label {
           white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          max-width: 100%;
         }
         .nav-btn.active {
           background: var(--grad);
           color: #fff;
-          box-shadow: 0 8px 18px rgba(124, 58, 237, 0.4);
+          box-shadow: 0 6px 16px rgba(124, 58, 237, 0.4);
         }
         .nav-count {
-          background: rgba(255, 255, 255, 0.25);
-          padding: 0 6px;
+          position: absolute;
+          top: 4px;
+          left: 6px;
+          background: rgba(255, 255, 255, 0.28);
+          padding: 0 5px;
           border-radius: 999px;
-          font-size: 10px;
+          font-size: 9px;
+          line-height: 1.4;
         }
         .nav-btn:not(.active) .nav-count {
           background: var(--accent-soft);
@@ -3765,15 +3784,15 @@ export default function Home() {
             className={`nav-btn ${activeTab === 'drive' ? 'active' : ''}`}
             onClick={() => setActiveTab('drive')}
           >
-            <span>☁️</span>
-            <span>المواد</span>
+            <span className="nav-icon">☁️</span>
+            <span className="nav-label">المواد</span>
           </button>
           <button
             className={`nav-btn ${activeTab === 'downloads' ? 'active' : ''}`}
             onClick={() => setActiveTab('downloads')}
           >
-            <span>📥</span>
-            <span>التنزيلات</span>
+            <span className="nav-icon">📥</span>
+            <span className="nav-label">التنزيلات</span>
             {savedFiles.length > 0 && <span className="nav-count">{savedFiles.length}</span>}
           </button>
           <button
@@ -3785,8 +3804,8 @@ export default function Home() {
               }
             }}
           >
-            <span>📚</span>
-            <span>المكتبة</span>
+            <span className="nav-icon">📚</span>
+            <span className="nav-label">المكتبة</span>
           </button>
           <button
             className={`nav-btn ${activeTab === 'videos' ? 'active' : ''}`}
@@ -3797,15 +3816,15 @@ export default function Home() {
               }
             }}
           >
-            <span>🎬</span>
-            <span>فيديوهات</span>
+            <span className="nav-icon">🎬</span>
+            <span className="nav-label">فيديوهات</span>
           </button>
           <button
             className={`nav-btn ${activeTab === 'ai' ? 'active' : ''}`}
             onClick={() => setActiveTab('ai')}
           >
-            <span>🤖</span>
-            <span>المساعد الذكي</span>
+            <span className="nav-icon">🤖</span>
+            <span className="nav-label">المساعد الذكي</span>
           </button>
         </nav>
       </div>
