@@ -5,9 +5,34 @@ const DB_NAME = 'DaftaryOfflineDB';
 const DB_VERSION = 1;
 const AI_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbxCgKdG3KYUT0XJ_iSq44sR9n-mrwAljzhDa650EMXSalRcEXIjSmMgKHFaFqPGmT-XIg/exec';
+const SUBSCRIPTION_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbz-MkkwjA6TaypH_roBHoCr5e8cO0gvX7yRDxLIj-fKFSD9udjniBTRZ2VxSLHvWkYp3w/exec';
+const SUB_STORAGE_KEY = 'daftary_sub_v1';
+const DEVICE_STORAGE_KEY = 'daftary_device_id';
 const DAILY_AI_LIMIT = 5;
 const GITHUB_LIBRARY_API = 'https://api.github.com/repos/ahmedmry547-crypto/easy/contents/pdfs';
 const LIBRARY_CACHE_TTL = 10 * 60 * 1000;
+
+function getOrCreateDeviceId() {
+  if (typeof window === 'undefined') return 'ssr_device';
+  try {
+    let id = localStorage.getItem(DEVICE_STORAGE_KEY);
+    if (!id) {
+      id = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+      localStorage.setItem(DEVICE_STORAGE_KEY, id);
+    }
+    return id;
+  } catch (e) {
+    return 'dev_fallback_' + Math.random().toString(36).slice(2, 10);
+  }
+}
+
+function isDownloadedLecturePdf(fileObj) {
+  if (!fileObj || fileObj.uploaded || fileObj.aiGenerated) return false;
+  const lower = (fileObj.name || '').toLowerCase();
+  const isPdf = lower.endsWith('.pdf') || fileObj.mimeType === 'application/pdf';
+  return Boolean(isPdf && fileObj.blob);
+}
 
 function openDB() {
   return new Promise((resolve, reject) => {
@@ -503,6 +528,13 @@ export default function Home() {
   const [syncing, setSyncing] = useState(false);
   const [isOfflineMode, setIsOfflineMode] = useState(false);
 
+  // حالة الاشتراك الفردي المرتبط بجهاز واحد
+  const [deviceId, setDeviceId] = useState('');
+  const [subData, setSubData] = useState(null); // { code, deviceId, expiresAt }
+  const [codeInput, setCodeInput] = useState('');
+  const [activatingCode, setActivatingCode] = useState(false);
+  const [codeError, setCodeError] = useState('');
+
   const [activeTab, setActiveTab] = useState('drive');
   const [stack, setStack] = useState([{ name: 'الرئيسية', children: [] }]);
   const [dark, setDark] = useState(true);
@@ -544,6 +576,16 @@ export default function Home() {
 
   const fileInputRef = useRef(null);
 
+  const isSubscribed = useMemo(() => {
+    if (!subData || !subData.code || !subData.expiresAt) return false;
+    return Date.now() < Number(subData.expiresAt);
+  }, [subData]);
+
+  const isExpiredSub = useMemo(() => {
+    if (!subData || !subData.code || !subData.expiresAt) return false;
+    return Date.now() >= Number(subData.expiresAt);
+  }, [subData]);
+
   const showToast = (msg, type = 'info') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     const duration = type === 'warn' ? 6500 : 3800;
@@ -558,6 +600,80 @@ export default function Home() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast((prev) => (prev ? { ...prev, closing: true } : null));
     toastTimerRef.current = setTimeout(() => setToast(null), 250);
+  };
+
+  const saveSubToStorage = (obj) => {
+    setSubData(obj);
+    try {
+      if (obj) localStorage.setItem(SUB_STORAGE_KEY, JSON.stringify(obj));
+      else localStorage.removeItem(SUB_STORAGE_KEY);
+    } catch (e) {}
+  };
+
+  const handleActivateCode = async (e) => {
+    if (e) e.preventDefault();
+    const cleaned = codeInput.trim().toUpperCase();
+    if (!cleaned) {
+      setCodeError('من فضلك أدخل كود التفعيل الخاص بك');
+      return;
+    }
+    const devId = deviceId || getOrCreateDeviceId();
+    setActivatingCode(true);
+    setCodeError('');
+
+    try {
+      const res = await fetch(SUBSCRIPTION_SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'activateCode',
+          code: cleaned,
+          deviceId: devId,
+        }),
+      });
+      const data = await res.json();
+      if (!data.ok || !data.expiresAt) {
+        setCodeError(data.error || 'تعذر تفعيل الكود');
+        return;
+      }
+
+      const nextSub = {
+        code: data.code || cleaned,
+        deviceId: devId,
+        expiresAt: Number(data.expiresAt),
+      };
+      saveSubToStorage(nextSub);
+      setCodeInput('');
+      showToast('تم تفعيل اشتراك السنة بنجاح على هذا الجهاز!', 'success');
+    } catch (err) {
+      setCodeError('تعذر الاتصال بخادم التحقق، تأكد من الإنترنت وحاول مرة أخرى');
+    } finally {
+      setActivatingCode(false);
+    }
+  };
+
+  const verifyStoredSubscription = async (storedObj, devId) => {
+    if (!storedObj?.code || !devId) return;
+    if (!navigator.onLine) return;
+    try {
+      const res = await fetch(SUBSCRIPTION_SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'checkCode',
+          code: storedObj.code,
+          deviceId: devId,
+        }),
+      });
+      const data = await res.json();
+      if (data && data.ok) {
+        if (!data.active) {
+          saveSubToStorage({ ...storedObj, expiresAt: data.expired ? Date.now() - 1000 : 0 });
+        } else if (data.expiresAt) {
+          saveSubToStorage({ ...storedObj, expiresAt: Number(data.expiresAt) });
+        }
+      }
+    } catch (e) {}
   };
 
   const loadOfflineVault = async () => {
@@ -682,6 +798,10 @@ export default function Home() {
   };
 
   const handleOpenGithubFile = async (item) => {
+    if (!isSubscribed) {
+      showToast('هذه الميزة متاحة للمشتركين فقط', 'warn');
+      return;
+    }
     const localCopy = savedFiles.find((f) => f.id === item.id);
     if (localCopy && localCopy.blob) {
       handleOpenFile(localCopy, true);
@@ -723,6 +843,10 @@ export default function Home() {
   };
 
   const saveGithubFileOffline = async (item) => {
+    if (!isSubscribed) {
+      showToast('هذه الميزة متاحة للمشتركين فقط', 'warn');
+      return false;
+    }
     if (!item.download_url && !item.blob) {
       showToast('رابط الملف غير متوفر', 'warn');
       return false;
@@ -793,6 +917,9 @@ export default function Home() {
   };
 
   useEffect(() => {
+    const devId = getOrCreateDeviceId();
+    setDeviceId(devId);
+
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
@@ -805,12 +932,24 @@ export default function Home() {
       document.head.appendChild(s);
     }
 
+    let parsedSub = null;
     try {
       const savedTheme = localStorage.getItem('daftary_theme');
       if (savedTheme) setDark(savedTheme === 'dark');
 
+      const rawSub = localStorage.getItem(SUB_STORAGE_KEY);
+      if (rawSub) {
+        parsedSub = JSON.parse(rawSub);
+        if (parsedSub?.code && parsedSub?.expiresAt) {
+          setSubData(parsedSub);
+        }
+      }
+
+      const activeNow = Boolean(parsedSub?.code && parsedSub?.expiresAt && Date.now() < Number(parsedSub.expiresAt));
       const savedTab = localStorage.getItem('daftary_active_tab');
-      if (savedTab && ['drive', 'downloads', 'library', 'ai'].includes(savedTab)) {
+      if (!activeNow) {
+        setActiveTab('downloads');
+      } else if (savedTab && ['drive', 'downloads', 'library', 'ai'].includes(savedTab)) {
         setActiveTab(savedTab);
       }
 
@@ -822,7 +961,15 @@ export default function Home() {
     } catch (e) {}
 
     loadOfflineVault();
-    loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, false, false);
+    if (parsedSub?.code) {
+      verifyStoredSubscription(parsedSub, devId);
+    }
+
+    const activeNow = Boolean(parsedSub?.code && parsedSub?.expiresAt && Date.now() < Number(parsedSub.expiresAt));
+    if (activeNow) {
+      loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, false, false);
+    }
+
     const cached = localStorage.getItem('daftary_tree_cache');
     if (cached) {
       const parsed = JSON.parse(cached);
@@ -834,8 +981,10 @@ export default function Home() {
       setIsOfflineMode(true);
       setActiveTab('downloads');
       setLoading(false);
-    } else {
+    } else if (activeNow) {
       fetchDriveLive(false);
+    } else {
+      setLoading(false);
     }
   }, []);
 
@@ -870,6 +1019,10 @@ export default function Home() {
   }, [tree]);
 
   const saveSingleFileOffline = async (fileItem, targetFolderId = 'root', silent = false) => {
+    if (!isSubscribed) {
+      if (!silent) showToast('هذه الميزة متاحة للمشتركين فقط', 'warn');
+      return false;
+    }
     if (!fileItem.id || scriptUrls.length === 0) {
       if (!silent) showToast('تأكد من الاتصال بالإنترنت أولاً', 'warn');
       return false;
@@ -915,6 +1068,10 @@ export default function Home() {
   };
 
   const saveEntireFolderOffline = async (folderItem, parentOfflineId = 'root') => {
+    if (!isSubscribed) {
+      showToast('هذه الميزة متاحة للمشتركين فقط', 'warn');
+      return;
+    }
     const newOfflineFolderId = folderItem.id || 'fld_' + Date.now();
     await dbPut('folders', {
       id: newOfflineFolderId,
@@ -948,6 +1105,11 @@ export default function Home() {
   };
 
   const handleUploadFiles = async (e) => {
+    if (!isSubscribed) {
+      e.target.value = '';
+      showToast('رفع الملفات متاح للمشتركين فقط', 'warn');
+      return;
+    }
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     if (files.length === 0) return;
@@ -988,6 +1150,13 @@ export default function Home() {
   };
 
   const handleOpenFile = (item, isOfflineItem = false) => {
+    if (!isSubscribed) {
+      if (!isOfflineItem || !isDownloadedLecturePdf(item)) {
+        showToast('متاح لغير المشتركين فتح ملفات الـ PDF المحفوظة من المحاضرات فقط', 'warn');
+        return;
+      }
+    }
+
     if (offlineBlobUrl) {
       URL.revokeObjectURL(offlineBlobUrl);
       setOfflineBlobUrl(null);
@@ -1013,6 +1182,10 @@ export default function Home() {
   };
 
   const handleCreateCustomFolder = async () => {
+    if (!isSubscribed) {
+      showToast('إنشاء المجلدات متاح للمشتركين فقط', 'warn');
+      return;
+    }
     const trimmed = newFolderName.trim();
     if (!trimmed) return;
     await dbPut('folders', {
@@ -1028,18 +1201,30 @@ export default function Home() {
   };
 
   const handleMoveSavedFile = async (fileObj, newFolderId) => {
+    if (!isSubscribed) {
+      showToast('نقل الملفات متاح للمشتركين فقط', 'warn');
+      return;
+    }
     await dbPut('files', { ...fileObj, folderId: newFolderId });
     await loadOfflineVault();
     showToast('تم نقل الملف للمجلد بنجاح', 'success');
   };
 
   const handleDeleteOfflineFile = async (id) => {
+    if (!isSubscribed) {
+      showToast('حذف الملفات متاح للمشتركين فقط', 'warn');
+      return;
+    }
     await dbDelete('files', id);
     await loadOfflineVault();
     showToast('تم حذف الملف من التنزيلات');
   };
 
   const handleDeleteOfflineFolder = async (folderId) => {
+    if (!isSubscribed) {
+      showToast('حذف المجلدات متاح للمشتركين فقط', 'warn');
+      return;
+    }
     const ids = [folderId];
     for (let i = 0; i < ids.length; i++) {
       savedFolders.filter((f) => f.parentId === ids[i]).forEach((f) => ids.push(f.id));
@@ -1062,6 +1247,10 @@ export default function Home() {
   );
 
   const handleSelectLectureForAi = async (item) => {
+    if (!isSubscribed) {
+      showToast('المساعد الذكي متاح للمشتركين فقط', 'warn');
+      return;
+    }
     setActiveTab('ai');
     setAiSelectedLecture(item);
     setAiExtractedText('');
@@ -1128,6 +1317,10 @@ export default function Home() {
   };
 
   const handleRunAiAction = async (action) => {
+    if (!isSubscribed) {
+      showToast('المساعد الذكي متاح للمشتركين فقط', 'warn');
+      return;
+    }
     if (!aiSelectedLecture || !aiExtractedText) {
       showToast('اختر محاضرة PDF قابلة للقراءة أولاً', 'warn');
       return;
@@ -1302,10 +1495,19 @@ export default function Home() {
   };
 
   const currentFolderObj = savedFolders.find((f) => f.id === currentOfflineFolder);
-  const visibleOfflineFolders = savedFolders.filter((f) => f.parentId === currentOfflineFolder);
-  const visibleOfflineFiles = savedFiles.filter((f) => f.folderId === currentOfflineFolder);
+  const visibleOfflineFolders = useMemo(
+    () => (isSubscribed ? savedFolders.filter((f) => f.parentId === currentOfflineFolder) : []),
+    [isSubscribed, savedFolders, currentOfflineFolder]
+  );
+  const visibleOfflineFiles = useMemo(() => {
+    if (isSubscribed) {
+      return savedFiles.filter((f) => f.folderId === currentOfflineFolder);
+    }
+    return savedFiles.filter((f) => isDownloadedLecturePdf(f));
+  }, [isSubscribed, savedFiles, currentOfflineFolder]);
 
   const offlinePath = useMemo(() => {
+    if (!isSubscribed) return [];
     const path = [];
     let id = currentOfflineFolder;
     let guard = 0;
@@ -1316,7 +1518,7 @@ export default function Home() {
       id = f.parentId;
     }
     return path;
-  }, [currentOfflineFolder, savedFolders]);
+  }, [isSubscribed, currentOfflineFolder, savedFolders]);
 
   // ===== زرار الرجوع بتاع الجهاز (Back) =====
   const navRef = useRef({});
@@ -1368,20 +1570,20 @@ export default function Home() {
       if (s.activeFile) {
         s.closeViewer();
       } else if (s.activeTab === 'ai') {
-        setActiveTab('drive');
+        setActiveTab(isSubscribed ? 'drive' : 'downloads');
       } else if (s.activeTab === 'library') {
         if (s.libraryStackLen > 1) {
           setLibraryStack((prev) => prev.slice(0, -1));
           setLibrarySearch('');
         } else {
-          setActiveTab('drive');
+          setActiveTab(isSubscribed ? 'drive' : 'downloads');
         }
       } else if (s.activeTab === 'downloads') {
         if (s.currentOfflineFolder !== 'root') {
           const cur = s.savedFolders.find((f) => f.id === s.currentOfflineFolder);
           setCurrentOfflineFolder(cur?.parentId || 'root');
         } else {
-          setActiveTab('drive');
+          setActiveTab(isSubscribed ? 'drive' : 'downloads');
         }
       } else if (s.stackLen > 1) {
         setStack((prev) => prev.slice(0, -1));
@@ -1391,7 +1593,7 @@ export default function Home() {
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  }, [isSubscribed]);
 
   const lowerName = activeFile?.name?.toLowerCase() || '';
   const mime = activeFile?.mimeType || '';
@@ -1407,6 +1609,50 @@ export default function Home() {
 
   const aiCandidates = (aiSourceTab === 'drive' ? allDrivePdfs : allOfflinePdfs).filter((f) =>
     f.name.toLowerCase().includes(aiSearch.toLowerCase())
+  );
+
+  const renderActivationCard = () => (
+    <div className="card lock-card animate-item">
+      <div className="lock-badge">
+        {isExpiredSub ? '⏳ انتهت صلاحية اشتراك السنة' : '🔒 اشتراك السنة مطلوب لفتح باقي الأقسام'}
+      </div>
+      <h2>
+        {isExpiredSub
+          ? 'انتهت مدة اشتراك السنة على هذا الجهاز'
+          : 'فعّل كود السنة لفتح المواد والمكتبة والمساعد الذكي'}
+      </h2>
+      <p className="lock-desc">
+        {isExpiredSub
+          ? 'يمكنك الاستمرار في قراءة ملفات الـ PDF المحفوظة مسبقاً في قسم التنزيلات، أو إدخال كود جديد لتجديد السنة.'
+          : 'اشتراك السنة بـ 50 جنيه (خصم 50% بـ 25 جنيه خلال أول أسبوع). كل كود صالح لطالب واحد وعلى جهاز واحد فقط، ويبقى قسم التنزيلات متاحاً لقراءة الـ PDF المحفوظة مسبقاً.'}
+      </p>
+
+      <form onSubmit={handleActivateCode} className="code-form">
+        <input
+          type="text"
+          className="text-input code-input"
+          value={codeInput}
+          onChange={(e) => {
+            setCodeInput(e.target.value);
+            if (codeError) setCodeError('');
+          }}
+          placeholder="أدخل كود التفعيل (مثال: DF27-XXXXXX)"
+          dir="ltr"
+          disabled={activatingCode}
+        />
+        <button type="submit" className="cta primary" disabled={activatingCode}>
+          {activatingCode ? (
+            <>
+              <span className="spin-icon">⏳</span> جاري التحقق...
+            </>
+          ) : (
+            'تفعيل الكود 🔓'
+          )}
+        </button>
+      </form>
+
+      {codeError && <div className="code-error">⚠️ {codeError}</div>}
+    </div>
   );
 
   return (
@@ -1613,6 +1859,64 @@ export default function Home() {
           max-width: 700px;
           margin: 18px auto;
           padding: 0 16px;
+        }
+
+        /* Lock / Subscription Card */
+        .lock-card {
+          padding: 20px;
+          margin-bottom: 16px;
+          position: relative;
+          overflow: hidden;
+        }
+        .lock-card::before {
+          content: '';
+          position: absolute;
+          inset: 0 auto auto 0;
+          width: 100%;
+          height: 3px;
+          background: var(--grad);
+        }
+        .lock-badge {
+          display: inline-block;
+          font-size: 11px;
+          font-weight: 800;
+          padding: 4px 11px;
+          border-radius: 999px;
+          background: var(--danger-soft);
+          color: var(--danger);
+          margin-bottom: 10px;
+        }
+        .lock-card h2 {
+          font-size: 18px;
+          font-weight: 900;
+          margin-bottom: 8px;
+        }
+        .lock-desc {
+          font-size: 13px;
+          color: var(--sub);
+          line-height: 1.75;
+          margin-bottom: 14px;
+        }
+        .code-form {
+          display: flex;
+          gap: 10px;
+          flex-wrap: wrap;
+        }
+        .code-input {
+          flex: 1;
+          min-width: 210px;
+          text-transform: uppercase;
+          font-weight: 800;
+          letter-spacing: 0.8px;
+        }
+        .code-error {
+          margin-top: 10px;
+          padding: 10px 13px;
+          border-radius: 14px;
+          background: var(--danger-soft);
+          color: var(--danger);
+          font-size: 12.5px;
+          font-weight: 800;
         }
 
         /* Cards */
@@ -2269,7 +2573,7 @@ export default function Home() {
                 )}
               </div>
 
-              {(!activeFile.isLocal || activeFile.isGithub) && (
+              {isSubscribed && (!activeFile.isLocal || activeFile.isGithub) && (
                 <button
                   className="pill-btn"
                   onClick={() =>
@@ -2332,8 +2636,12 @@ export default function Home() {
             <div
               className="brand"
               onClick={() => {
-                setActiveTab('drive');
-                navigateTo(0);
+                if (isSubscribed) {
+                  setActiveTab('drive');
+                  navigateTo(0);
+                } else {
+                  setActiveTab('downloads');
+                }
               }}
             >
               <div className="logo">📚</div>
@@ -2343,11 +2651,21 @@ export default function Home() {
                   <span
                     className="badge"
                     style={{
-                      background: isOfflineMode ? 'rgba(245, 158, 11, 0.18)' : 'var(--ok-soft)',
-                      color: isOfflineMode ? 'var(--warn)' : 'var(--ok)',
+                      background: !isSubscribed
+                        ? 'var(--danger-soft)'
+                        : isOfflineMode
+                        ? 'rgba(245, 158, 11, 0.18)'
+                        : 'var(--ok-soft)',
+                      color: !isSubscribed ? 'var(--danger)' : isOfflineMode ? 'var(--warn)' : 'var(--ok)',
                     }}
                   >
-                    {isOfflineMode ? 'أوفلاين' : 'مُحدّث تلقائياً'}
+                    {!isSubscribed
+                      ? isExpiredSub
+                        ? 'منتهي'
+                        : 'غير مشترك'
+                      : isOfflineMode
+                      ? 'أوفلاين'
+                      : 'مُحدّث تلقائياً'}
                   </span>
                 </div>
                 <p>منصة المحاضرات والملخصات</p>
@@ -2355,7 +2673,17 @@ export default function Home() {
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <button className="round-btn" onClick={() => fetchDriveLive(true)} aria-label="تحديث">
+              <button
+                className="round-btn"
+                onClick={() => {
+                  if (!isSubscribed) {
+                    showToast('هذه الميزة متاحة للمشتركين فقط', 'warn');
+                    return;
+                  }
+                  fetchDriveLive(true);
+                }}
+                aria-label="تحديث"
+              >
                 <span className={syncing ? 'spin-icon' : ''}>🔄</span>
               </button>
               <button className="round-btn" onClick={() => setDark(!dark)} aria-label="تبديل المظهر">
@@ -2366,7 +2694,9 @@ export default function Home() {
         </header>
 
         <main className="main">
-          {activeTab === 'drive' ? (
+          {!isSubscribed && activeTab !== 'downloads' ? (
+            renderActivationCard()
+          ) : activeTab === 'drive' ? (
             <>
               <div className="card hero">
                 <div className="hero-top">
@@ -2518,20 +2848,26 @@ export default function Home() {
             </>
           ) : activeTab === 'downloads' ? (
             <div className="animate-item">
+              {!isSubscribed && renderActivationCard()}
+
               <div className="card hero">
                 <div className="hero-top">
                   <div>
                     <span className="eyebrow" style={{ color: 'var(--ok)' }}>
-                      ⚡ متاح بدون إنترنت داخل التطبيق
+                      {isSubscribed
+                        ? '⚡ متاح بدون إنترنت داخل التطبيق'
+                        : '📖 وضع القراءة المحدود — ملفات الـ PDF المحفوظة من المحاضرات فقط'}
                     </span>
                     <h2>
-                      {currentOfflineFolder === 'root'
+                      {!isSubscribed
+                        ? 'محاضرات الـ PDF المحفوظة'
+                        : currentOfflineFolder === 'root'
                         ? 'قسم التنزيلات المحفوظة'
                         : currentFolderObj?.name || 'مجلد محفوظ'}
                     </h2>
                   </div>
 
-                  {currentOfflineFolder !== 'root' && (
+                  {isSubscribed && currentOfflineFolder !== 'root' && (
                     <button
                       className="pill-btn"
                       onClick={() => setCurrentOfflineFolder(currentFolderObj?.parentId || 'root')}
@@ -2541,84 +2877,96 @@ export default function Home() {
                   )}
                 </div>
 
-                <div className="crumbs">
-                  <button
-                    className={`crumb ${currentOfflineFolder === 'root' ? 'active' : ''}`}
-                    onClick={() => setCurrentOfflineFolder('root')}
-                  >
-                    التنزيلات
-                  </button>
-                  {offlinePath.map((f, i) => (
-                    <span key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                      <span style={{ color: 'var(--sub)' }}>/</span>
+                {isSubscribed && (
+                  <>
+                    <div className="crumbs">
                       <button
-                        className={`crumb ${i === offlinePath.length - 1 ? 'active' : ''}`}
-                        onClick={() => setCurrentOfflineFolder(f.id)}
+                        className={`crumb ${currentOfflineFolder === 'root' ? 'active' : ''}`}
+                        onClick={() => setCurrentOfflineFolder('root')}
                       >
-                        {f.name}
+                        التنزيلات
                       </button>
-                    </span>
-                  ))}
-                </div>
+                      {offlinePath.map((f, i) => (
+                        <span key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <span style={{ color: 'var(--sub)' }}>/</span>
+                          <button
+                            className={`crumb ${i === offlinePath.length - 1 ? 'active' : ''}`}
+                            onClick={() => setCurrentOfflineFolder(f.id)}
+                          >
+                            {f.name}
+                          </button>
+                        </span>
+                      ))}
+                    </div>
 
-                <div className="actions-grid">
-                  <button
-                    className="cta primary"
-                    onClick={() => fileInputRef.current && fileInputRef.current.click()}
-                    disabled={uploading}
-                  >
-                    {uploading ? (
-                      <>
-                        <span className="spin-icon">⏳</span> جاري الرفع...
-                      </>
-                    ) : (
-                      <>⬆️ رفع ملف من جهازك</>
-                    )}
-                  </button>
-                  <button className="cta secondary" onClick={() => setShowNewFolderInput(!showNewFolderInput)}>
-                    📁 مجلد جديد
-                  </button>
-                </div>
+                    <div className="actions-grid">
+                      <button
+                        className="cta primary"
+                        onClick={() => fileInputRef.current && fileInputRef.current.click()}
+                        disabled={uploading}
+                      >
+                        {uploading ? (
+                          <>
+                            <span className="spin-icon">⏳</span> جاري الرفع...
+                          </>
+                        ) : (
+                          <>⬆️ رفع ملف من جهازك</>
+                        )}
+                      </button>
+                      <button className="cta secondary" onClick={() => setShowNewFolderInput(!showNewFolderInput)}>
+                        📁 مجلد جديد
+                      </button>
+                    </div>
 
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  accept=".pdf,.txt,application/pdf,text/plain,audio/*,image/*,video/*"
-                  onChange={handleUploadFiles}
-                  style={{ display: 'none' }}
-                />
-
-                {showNewFolderInput && (
-                  <div className="new-folder-row">
                     <input
-                      type="text"
-                      className="text-input"
-                      value={newFolderName}
-                      onChange={(e) => setNewFolderName(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && handleCreateCustomFolder()}
-                      placeholder="اسم المجلد الجديد..."
-                      autoFocus
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      accept=".pdf,.txt,application/pdf,text/plain,audio/*,image/*,video/*"
+                      onChange={handleUploadFiles}
+                      style={{ display: 'none' }}
                     />
-                    <button
-                      className="cta primary"
-                      style={{ padding: '10px 20px', boxShadow: 'none' }}
-                      onClick={handleCreateCustomFolder}
-                    >
-                      إنشاء
-                    </button>
-                  </div>
+
+                    {showNewFolderInput && (
+                      <div className="new-folder-row">
+                        <input
+                          type="text"
+                          className="text-input"
+                          value={newFolderName}
+                          onChange={(e) => setNewFolderName(e.target.value)}
+                          onKeyDown={(e) => e.key === 'Enter' && handleCreateCustomFolder()}
+                          placeholder="اسم المجلد الجديد..."
+                          autoFocus
+                        />
+                        <button
+                          className="cta primary"
+                          style={{ padding: '10px 20px', boxShadow: 'none' }}
+                          onClick={handleCreateCustomFolder}
+                        >
+                          إنشاء
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 
               {visibleOfflineFolders.length === 0 && visibleOfflineFiles.length === 0 ? (
                 <div className="card empty">
                   <div className="big">📥</div>
-                  <p className="t">المجلد فاضي حالياً</p>
+                  <p className="t">
+                    {isSubscribed ? 'المجلد فاضي حالياً' : 'لا توجد ملفات PDF محفوظة من المحاضرات'}
+                  </p>
                   <p style={{ fontSize: 13, lineHeight: 1.7 }}>
-                    اضغط <strong>"رفع ملف من جهازك"</strong> لإضافة PDF من موبايلك هنا،
-                    <br />
-                    أو نزّل أي محاضرة من قسم المواد وهتتحفظ تفتحها من غير نت!
+                    {isSubscribed ? (
+                      <>
+                        اضغط <strong>"رفع ملف من جهازك"</strong> لإضافة PDF من موبايلك هنا،
+                        <br />
+                        أو نزّل أي محاضرة من قسم المواد وهتتحفظ تفتحها من غير نت!
+                      </>
+                    ) : (
+                      'يظهر هنا فقط ملفات الـ PDF التي تم تنزيلها من داخل المحاضرات للقراءة.'
+                    )}
                   </p>
                 </div>
               ) : (
@@ -2689,7 +3037,7 @@ export default function Home() {
                           </div>
 
                           <div className="item-actions">
-                            {isPdf && (
+                            {isSubscribed && isPdf && (
                               <button
                                 className="pill-btn soft"
                                 onClick={() => handleSelectLectureForAi(fileObj)}
@@ -2701,17 +3049,19 @@ export default function Home() {
                             <button className="pill-btn soft" onClick={() => handleOpenFile(fileObj, true)}>
                               فتح 📖
                             </button>
-                            <button
-                              className="pill-btn danger"
-                              onClick={() => handleDeleteOfflineFile(fileObj.id)}
-                              aria-label="حذف"
-                            >
-                              🗑️
-                            </button>
+                            {isSubscribed && (
+                              <button
+                                className="pill-btn danger"
+                                onClick={() => handleDeleteOfflineFile(fileObj.id)}
+                                aria-label="حذف"
+                              >
+                                🗑️
+                              </button>
+                            )}
                           </div>
                         </div>
 
-                        {(savedFolders.length > 0 || fileObj.folderId !== 'root') && (
+                        {isSubscribed && (savedFolders.length > 0 || fileObj.folderId !== 'root') && (
                           <div className="move-row">
                             <span>نقل إلى مجلد:</span>
                             <select
@@ -3167,7 +3517,7 @@ export default function Home() {
             className={`nav-btn ${activeTab === 'library' ? 'active' : ''}`}
             onClick={() => {
               setActiveTab('library');
-              if (libraryStack[0]?.items?.length === 0) {
+              if (isSubscribed && libraryStack[0]?.items?.length === 0) {
                 loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, false, false);
               }
             }}
