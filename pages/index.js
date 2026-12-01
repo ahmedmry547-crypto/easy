@@ -737,6 +737,70 @@ export default function Home() {
     return path;
   }, [currentOfflineFolder, savedFolders]);
 
+  // ===== زرار الرجوع بتاع الجهاز (Back) =====
+  const navRef = useRef({});
+  const histDepthRef = useRef(0);
+  const ignorePopRef = useRef(false);
+
+  // أحدث قيم للـ state عشان الـ listener ميشتغلش بقيم قديمة
+  navRef.current = {
+    activeFile,
+    activeTab,
+    currentOfflineFolder,
+    savedFolders,
+    stackLen: stack.length,
+    closeViewer,
+  };
+
+  // "عمق" التنقل الحالي: كل خطوة للأمام = مدخل في history
+  const navDepth =
+    (stack.length - 1) +
+    (activeTab === 'downloads' ? 1 + offlinePath.length : 0) +
+    (activeFile ? 1 : 0);
+
+  // مزامنة history مع العمق
+  useEffect(() => {
+    const diff = navDepth - histDepthRef.current;
+    if (diff > 0) {
+      for (let i = 0; i < diff; i++) window.history.pushState({ daftary: true }, '');
+      histDepthRef.current = navDepth;
+    } else if (diff < 0) {
+      // رجعت بزرار جوه التطبيق → نرجّع history بنفس العدد من غير ما نكرر الخطوة
+      ignorePopRef.current = true;
+      histDepthRef.current = navDepth;
+      window.history.go(diff);
+    }
+  }, [navDepth]);
+
+  // لما المستخدم يضغط زرار الرجوع بتاع الجهاز
+  useEffect(() => {
+    const onPop = () => {
+      if (ignorePopRef.current) {
+        ignorePopRef.current = false;
+        return;
+      }
+      histDepthRef.current = Math.max(0, histDepthRef.current - 1);
+
+      const s = navRef.current;
+      if (s.activeFile) {
+        s.closeViewer();
+      } else if (s.activeTab === 'downloads') {
+        if (s.currentOfflineFolder !== 'root') {
+          const cur = s.savedFolders.find((f) => f.id === s.currentOfflineFolder);
+          setCurrentOfflineFolder(cur?.parentId || 'root');
+        } else {
+          setActiveTab('drive');
+        }
+      } else if (s.stackLen > 1) {
+        setStack((prev) => prev.slice(0, -1));
+        setSearch('');
+        setFilterType('all');
+      }
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
   const lowerName = activeFile?.name?.toLowerCase() || '';
   const mime = activeFile?.mimeType || '';
   const isLocalPdf = activeFile?.isLocal && (lowerName.endsWith('.pdf') || mime === 'application/pdf');
