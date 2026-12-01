@@ -124,6 +124,22 @@ const AI_ACTION_LABELS = {
   exam: 'امتحان متوقع',
 };
 
+// الوسم القصير الذي يظهر في قائمة التنزيلات لكل نوع نتيجة
+const AI_KIND_TAGS = {
+  summary: { tag: 'ملخص', icon: '📘', color: '#38bdf8' },
+  explain: { tag: 'شرح', icon: '💡', color: '#fbbf24' },
+  quiz: { tag: 'كويز', icon: '❓', color: '#c084fc' },
+  exam: { tag: 'امتحان', icon: '📝', color: '#fb7185' },
+};
+
+// امتدادات/أنواع الملفات المسموح برفعها (txt مضافة هنا)
+const ALLOWED_UPLOAD_EXT = /\.(pdf|txt|mp3|wav|m4a|ogg|png|jpe?g|webp|mp4|webm|mkv)$/i;
+const ALLOWED_UPLOAD_MIME = /^(application\/pdf|text\/plain|audio\/|image\/|video\/)/i;
+function isAllowedUpload(file) {
+  // بعض متصفحات أندرويد تُرجع file.type فارغاً، فنعتمد على الامتداد أيضاً
+  return ALLOWED_UPLOAD_EXT.test(file.name || '') || ALLOWED_UPLOAD_MIME.test(file.type || '');
+}
+
 function sanitizeFileName(name = '') {
   const cleaned = name
     .replace(/\.pdf$/i, '')
@@ -157,6 +173,7 @@ function guessMime(name = '') {
   if (l.endsWith('.mp4')) return 'video/mp4';
   if (l.endsWith('.webm')) return 'video/webm';
   if (l.endsWith('.mkv')) return 'video/x-matroska';
+  if (l.endsWith('.txt')) return 'text/plain';
   return 'application/octet-stream';
 }
 
@@ -716,7 +733,12 @@ export default function Home() {
 
     setUploading(true);
     let ok = 0;
+    let rejected = 0;
     for (const file of files) {
+      if (!isAllowedUpload(file)) {
+        rejected++;
+        continue;
+      }
       try {
         await dbPut('files', {
           id: 'local_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
@@ -735,7 +757,9 @@ export default function Home() {
     }
     await loadOfflineVault();
     setUploading(false);
-    if (ok === files.length) {
+    if (rejected > 0) {
+      showToast(`⚠️ تم رفع ${ok} وتجاهل ${rejected} (نوع غير مدعوم)`, 'warn');
+    } else if (ok === files.length) {
       showToast(`✅ تم رفع ${ok} ${ok === 1 ? 'ملف' : 'ملفات'} إلى هذا المجلد`, 'success');
     } else {
       showToast(`⚠️ تم رفع ${ok} من ${files.length} ملفات فقط`, 'warn');
@@ -936,11 +960,15 @@ export default function Home() {
 
     try {
       const lectureName = aiSelectedLecture?.name || 'محاضرة';
+      const kindInfo = AI_KIND_TAGS[aiResultAction] || { tag: label, icon: '🤖', color: '#38bdf8' };
+      const savedAt = Date.now();
+      const title = `${lectureName.replace(/\.pdf$/i, '')} — ${label}`;
+
       const header = [
         'دفتري | المنصة الدراسية',
         '========================================',
         `المحاضرة: ${lectureName}`,
-        `النوع: ${label} (${aiResultAction})`,
+        `النوع: ${label}`,
         `التاريخ: ${getTodayKey()}`,
         '========================================',
         '',
@@ -952,8 +980,8 @@ export default function Home() {
         type: 'text/plain;charset=utf-8',
       });
 
-      // اسم غير مكرر داخل نفس المجلد
-      const baseName = `${sanitizeFileName(lectureName)}_${aiResultAction}`;
+      // اسم داخلي غير مكرر داخل نفس المجلد
+      const baseName = `${sanitizeFileName(lectureName.replace(/\.pdf$/i, ''))}_${aiResultAction}`;
       let fileName = `${baseName}.txt`;
       let n = 2;
       while (savedFiles.some((f) => f.folderId === 'root' && f.name === fileName)) {
@@ -961,20 +989,26 @@ export default function Home() {
       }
 
       await dbPut('files', {
-        id: 'ai_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+        id: 'ai_' + savedAt + '_' + Math.random().toString(36).slice(2, 8),
         name: fileName,
+        title, // عنوان واضح: اسم المحاضرة + نوع الخيار
+        kind: aiResultAction, // summary | explain | quiz | exam
+        kindLabel: label,
+        kindTag: kindInfo.tag, // ملخص / شرح / كويز / امتحان
+        lectureName,
+        content: aiResponse, // نص النتيجة الكامل
         mimeType: 'text/plain',
         blob,
         size: blob.size,
         folderId: 'root',
-        savedAt: Date.now(),
+        savedAt,
         aiGenerated: true,
       });
 
       await loadOfflineVault();
-      showToast(`💾 تم حفظ "${fileName}" في قسم التنزيلات`, 'success');
+      showToast(`💾 تم حفظ \"${title}\" في قسم التنزيلات`, 'success');
     } catch (e) {
-      showToast('❌ تعذر حفظ الملف', 'warn');
+      showToast('❌ تعذر حفظ النتيجة', 'warn');
     }
   };
 
@@ -1906,7 +1940,7 @@ export default function Home() {
               </button>
 
               <div className="viewer-title">
-                <div className="n">{activeFile.name}</div>
+                <div className="n">{activeFile.title || activeFile.name}</div>
                 {activeFile.isLocal && <span className="s">⚡ يعمل بدون إنترنت من ذاكرة التطبيق</span>}
               </div>
 
@@ -2221,7 +2255,7 @@ export default function Home() {
                   ref={fileInputRef}
                   type="file"
                   multiple
-                  accept=".pdf,application/pdf,audio/*,image/*,video/*"
+                  accept=".pdf,.txt,application/pdf,text/plain,audio/*,image/*,video/*"
                   onChange={handleUploadFiles}
                   style={{ display: 'none' }}
                 />
@@ -2285,7 +2319,9 @@ export default function Home() {
                   })}
 
                   {visibleOfflineFiles.map((fileObj) => {
-                    const meta = getFileIcon(fileObj.name);
+                    const meta = fileObj.kind && AI_KIND_TAGS[fileObj.kind]
+                      ? { icon: AI_KIND_TAGS[fileObj.kind].icon, color: AI_KIND_TAGS[fileObj.kind].color }
+                      : getFileIcon(fileObj.name);
                     const sizeMB = fileObj.size ? (fileObj.size / (1024 * 1024)).toFixed(1) + ' MB' : '';
                     const isPdf =
                       fileObj.name?.toLowerCase().endsWith('.pdf') || fileObj.mimeType === 'application/pdf';
@@ -2297,10 +2333,28 @@ export default function Home() {
                               {meta.icon}
                             </div>
                             <div style={{ minWidth: 0 }}>
-                              <div className="item-title">{fileObj.name}</div>
+                              <div className="item-title">{fileObj.title || fileObj.name}</div>
                               <div className="item-sub" style={{ color: 'var(--ok)', fontWeight: 700 }}>
-                                {fileObj.aiGenerated ? 'نتيجة المساعد الذكي' : fileObj.uploaded ? 'مرفوع من جهازك' : 'محفوظ أوفلاين'}
-                                {sizeMB && ` • ${sizeMB}`}
+                                {fileObj.aiGenerated ? (
+                                  <>
+                                    <span
+                                      className="badge"
+                                      style={{
+                                        background: `${(fileObj.kind && AI_KIND_TAGS[fileObj.kind]?.color) || '#38bdf8'}22`,
+                                        color: (fileObj.kind && AI_KIND_TAGS[fileObj.kind]?.color) || '#38bdf8',
+                                        marginInlineEnd: 6,
+                                      }}
+                                    >
+                                      {fileObj.kindTag || 'نتيجة'}
+                                    </span>
+                                    {new Date(fileObj.savedAt || Date.now()).toLocaleDateString('ar-EG')}
+                                  </>
+                                ) : fileObj.uploaded ? (
+                                  'مرفوع من جهازك'
+                                ) : (
+                                  'محفوظ أوفلاين'
+                                )}
+                                {!fileObj.aiGenerated && sizeMB && ` • ${sizeMB}`}
                               </div>
                             </div>
                           </div>
