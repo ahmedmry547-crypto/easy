@@ -6,6 +6,8 @@ const DB_VERSION = 1;
 const AI_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbxCgKdG3KYUT0XJ_iSq44sR9n-mrwAljzhDa650EMXSalRcEXIjSmMgKHFaFqPGmT-XIg/exec';
 const DAILY_AI_LIMIT = 5;
+const GITHUB_LIBRARY_API = 'https://api.github.com/repos/ahmedmory547-crypto/easy/contents/pdfs';
+const LIBRARY_CACHE_TTL = 10 * 60 * 1000;
 
 function openDB() {
   return new Promise((resolve, reject) => {
@@ -520,6 +522,11 @@ export default function Home() {
   const [uploading, setUploading] = useState(false);
   const [toast, setToast] = useState(null);
 
+  // حالات قسم المكتبة (GitHub PDFs)
+  const [libraryStack, setLibraryStack] = useState([{ name: 'المكتبة', path: 'pdfs', items: [] }]);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [librarySearch, setLibrarySearch] = useState('');
+
   // حالات قسم الذكاء الاصطناعي
   const [aiSourceTab, setAiSourceTab] = useState('drive');
   const [aiSelectedLecture, setAiSelectedLecture] = useState(null);
@@ -548,6 +555,176 @@ export default function Home() {
       setSavedFolders(folders);
     } catch (e) {
       console.error(e);
+    }
+  };
+
+  // ===== دوال قسم المكتبة (GitHub) =====
+  const fetchGithubLibraryPath = async (path = 'pdfs', forceRefresh = false) => {
+    const cacheKey = `daftary_gh_lib_${path}`;
+    if (!forceRefresh) {
+      try {
+        const raw = localStorage.getItem(cacheKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Date.now() - parsed.ts < LIBRARY_CACHE_TTL && Array.isArray(parsed.items)) {
+            return parsed.items;
+          }
+        }
+      } catch (e) {}
+    }
+
+    const subPath = path === 'pdfs' ? '' : `/${path.replace(/^pdfs\/?/, '').split('/').map(encodeURIComponent).join('/')}`;
+    const res = await fetch(`${GITHUB_LIBRARY_API}${subPath}`);
+    if (!res.ok) {
+      if (res.status === 404) return [];
+      throw new Error('تعذر تحميل محتويات المكتبة');
+    }
+    const rawList = await res.json();
+    if (!Array.isArray(rawList)) return [];
+
+    const items = rawList
+      .filter((entry) => {
+        if (entry.name.startsWith('.')) return false;
+        if (entry.type === 'dir') return true;
+        return entry.type === 'file' && entry.name.toLowerCase().endsWith('.pdf');
+      })
+      .map((entry) => ({
+        id: 'gh_' + entry.sha,
+        sha: entry.sha,
+        name: entry.name,
+        path: entry.path,
+        type: entry.type === 'dir' ? 'folder' : 'file',
+        download_url: entry.download_url || '',
+        size: entry.size || 0,
+      }))
+      .sort((a, b) => {
+        if (a.type === b.type) return a.name.localeCompare(b.name, 'ar');
+        return a.type === 'folder' ? -1 : 1;
+      });
+
+    try {
+      localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), items }));
+    } catch (e) {}
+
+    return items;
+  };
+
+  const loadLibraryFolder = async (folderObj, forceRefresh = false, pushToStack = false) => {
+    const targetPath = folderObj?.path || 'pdfs';
+    const targetName = folderObj?.name || 'المكتبة';
+    setLibraryLoading(true);
+    try {
+      const items = await fetchGithubLibraryPath(targetPath, forceRefresh);
+      if (pushToStack) {
+        setLibraryStack((prev) => [...prev, { name: targetName, path: targetPath, items }]);
+      } else {
+        setLibraryStack((prev) => {
+          const next = [...prev];
+          next[next.length - 1] = { name: targetName, path: targetPath, items };
+          return next;
+        });
+      }
+      if (forceRefresh) showToast('✅ تم تحديث المكتبة!', 'success');
+    } catch (err) {
+      try {
+        const raw = localStorage.getItem(`daftary_gh_lib_${targetPath}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed.items)) {
+            if (pushToStack) {
+              setLibraryStack((prev) => [...prev, { name: targetName, path: targetPath, items: parsed.items }]);
+            } else {
+              setLibraryStack((prev) => {
+                const next = [...prev];
+                next[next.length - 1] = { name: targetName, path: targetPath, items: parsed.items };
+                return next;
+              });
+            }
+          }
+        }
+      } catch (e) {}
+      if (forceRefresh) showToast('⚠️ تعذر تحديث المكتبة حالياً', 'warn');
+    } finally {
+      setLibraryLoading(false);
+    }
+  };
+
+  const handleOpenGithubFile = async (item) => {
+    const localCopy = savedFiles.find((f) => f.id === item.id);
+    if (localCopy && localCopy.blob) {
+      handleOpenFile(localCopy, true);
+      return;
+    }
+    if (!item.download_url) {
+      showToast('⚠️ رابط الملف غير متوفر', 'warn');
+      return;
+    }
+    setDownloadingIds((prev) => ({ ...prev, [item.id]: true }));
+    showToast(`⏳ جاري فتح "${item.name}"...`);
+    try {
+      const res = await fetch(item.download_url);
+      if (!res.ok) throw new Error('فشل تحميل الملف');
+      const blob = await res.blob();
+      if (offlineBlobUrl) {
+        URL.revokeObjectURL(offlineBlobUrl);
+        setOfflineBlobUrl(null);
+      }
+      const url = URL.createObjectURL(blob);
+      setOfflineBlobUrl(url);
+      setActiveFile({
+        ...item,
+        mimeType: 'application/pdf',
+        blob,
+        url,
+        isLocal: true,
+        isGithub: true,
+      });
+    } catch (err) {
+      showToast('❌ تعذر فتح الملف، تأكد من الاتصال بالإنترنت', 'warn');
+    } finally {
+      setDownloadingIds((prev) => {
+        const copy = { ...prev };
+        delete copy[item.id];
+        return copy;
+      });
+    }
+  };
+
+  const saveGithubFileOffline = async (item) => {
+    if (!item.download_url && !item.blob) {
+      showToast('⚠️ رابط الملف غير متوفر', 'warn');
+      return false;
+    }
+    setDownloadingIds((prev) => ({ ...prev, [item.id]: true }));
+    showToast(`⏳ جاري حفظ "${item.name}" في التنزيلات...`);
+    try {
+      let blob = item.blob;
+      if (!blob) {
+        const res = await fetch(item.download_url);
+        if (!res.ok) throw new Error('فشل سحب الملف');
+        blob = await res.blob();
+      }
+      await dbPut('files', {
+        id: item.id,
+        name: item.name,
+        mimeType: 'application/pdf',
+        blob,
+        size: blob.size,
+        folderId: 'root',
+        savedAt: Date.now(),
+      });
+      await loadOfflineVault();
+      showToast(`📥 تم حفظ "${item.name}" في قسم التنزيلات!`, 'success');
+      return true;
+    } catch (err) {
+      showToast(`❌ تعذر حفظ "${item.name}"`, 'warn');
+      return false;
+    } finally {
+      setDownloadingIds((prev) => {
+        const copy = { ...prev };
+        delete copy[item.id];
+        return copy;
+      });
     }
   };
 
@@ -608,6 +785,7 @@ export default function Home() {
     } catch (e) {}
 
     loadOfflineVault();
+    loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, false, false);
     const cached = localStorage.getItem('daftary_tree_cache');
     if (cached) {
       const parsed = JSON.parse(cached);
@@ -853,6 +1031,12 @@ export default function Home() {
       const localMatch = item.blob ? item : savedFiles.find((f) => f.id === item.id);
       let pdfBlob = localMatch?.blob || null;
 
+      if (!pdfBlob && item.download_url) {
+        const res = await fetch(item.download_url);
+        if (!res.ok) throw new Error('تعذر سحب ملف المحاضرة من المكتبة');
+        pdfBlob = await res.blob();
+      }
+
       if (!pdfBlob) {
         if (!item.id || scriptUrls.length === 0) {
           throw new Error('تأكد من الاتصال بالإنترنت لقراءة المحاضرة');
@@ -1058,6 +1242,18 @@ export default function Home() {
     setFilterType('all');
   };
 
+  const currentLibrary = libraryStack[libraryStack.length - 1] || { name: 'المكتبة', path: 'pdfs', items: [] };
+  const filteredLibraryItems = useMemo(() => {
+    return (currentLibrary.items || []).filter((item) =>
+      item.name.toLowerCase().includes(librarySearch.toLowerCase())
+    );
+  }, [currentLibrary, librarySearch]);
+
+  const navigateLibraryTo = (index) => {
+    setLibraryStack(libraryStack.slice(0, index + 1));
+    setLibrarySearch('');
+  };
+
   const currentFolderObj = savedFolders.find((f) => f.id === currentOfflineFolder);
   const visibleOfflineFolders = savedFolders.filter((f) => f.parentId === currentOfflineFolder);
   const visibleOfflineFiles = savedFiles.filter((f) => f.folderId === currentOfflineFolder);
@@ -1086,12 +1282,19 @@ export default function Home() {
     currentOfflineFolder,
     savedFolders,
     stackLen: stack.length,
+    libraryStackLen: libraryStack.length,
     closeViewer,
   };
 
   const navDepth =
     (stack.length - 1) +
-    (activeTab === 'downloads' ? 1 + offlinePath.length : activeTab === 'ai' ? 1 : 0) +
+    (activeTab === 'downloads'
+      ? 1 + offlinePath.length
+      : activeTab === 'library'
+      ? 1 + (libraryStack.length - 1)
+      : activeTab === 'ai'
+      ? 1
+      : 0) +
     (activeFile ? 1 : 0);
 
   useEffect(() => {
@@ -1119,6 +1322,13 @@ export default function Home() {
         s.closeViewer();
       } else if (s.activeTab === 'ai') {
         setActiveTab('drive');
+      } else if (s.activeTab === 'library') {
+        if (s.libraryStackLen > 1) {
+          setLibraryStack((prev) => prev.slice(0, -1));
+          setLibrarySearch('');
+        } else {
+          setActiveTab('drive');
+        }
       } else if (s.activeTab === 'downloads') {
         if (s.currentOfflineFolder !== 'root') {
           const cur = s.savedFolders.find((f) => f.id === s.currentOfflineFolder);
@@ -1166,7 +1376,7 @@ export default function Home() {
       </Head>
 
       <style jsx global>{`
-        * {
+- {
           box-sizing: border-box;
           margin: 0;
           padding: 0;
@@ -1709,11 +1919,11 @@ export default function Home() {
           bottom: 14px;
           left: 50%;
           transform: translateX(-50%);
-          width: min(500px, calc(100vw - 24px));
+          width: min(560px, calc(100vw - 20px));
           z-index: 40;
           display: grid;
-          grid-template-columns: 1fr 1fr 1fr;
-          gap: 5px;
+          grid-template-columns: repeat(4, 1fr);
+          gap: 4px;
           padding: 6px;
           border-radius: 24px;
           background: var(--nav-bg);
@@ -1723,18 +1933,18 @@ export default function Home() {
           box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4);
         }
         .nav-btn {
-          padding: 10px 6px;
+          padding: 10px 4px;
           border-radius: 19px;
           border: none;
           background: transparent;
           color: var(--sub);
           font-weight: 800;
-          font-size: 12px;
+          font-size: 11px;
           cursor: pointer;
           display: flex;
           align-items: center;
           justify-content: center;
-          gap: 5px;
+          gap: 4px;
           transition: all 0.2s ease;
           white-space: nowrap;
         }
@@ -1745,9 +1955,9 @@ export default function Home() {
         }
         .nav-count {
           background: rgba(255, 255, 255, 0.25);
-          padding: 0 7px;
+          padding: 0 6px;
           border-radius: 999px;
-          font-size: 10.5px;
+          font-size: 10px;
         }
         .nav-btn:not(.active) .nav-count {
           background: var(--accent-soft);
@@ -1941,13 +2151,19 @@ export default function Home() {
 
               <div className="viewer-title">
                 <div className="n">{activeFile.title || activeFile.name}</div>
-                {activeFile.isLocal && <span className="s">⚡ يعمل بدون إنترنت من ذاكرة التطبيق</span>}
+                {activeFile.isLocal && !activeFile.isGithub && (
+                  <span className="s">⚡ يعمل بدون إنترنت من ذاكرة التطبيق</span>
+                )}
               </div>
 
-              {!activeFile.isLocal && (
+              {(!activeFile.isLocal || activeFile.isGithub) && (
                 <button
                   className="pill-btn"
-                  onClick={() => saveSingleFileOffline(activeFile)}
+                  onClick={() =>
+                    activeFile.isGithub
+                      ? saveGithubFileOffline(activeFile)
+                      : saveSingleFileOffline(activeFile)
+                  }
                   disabled={savedIdsSet.has(activeFile.id) || downloadingIds[activeFile.id]}
                   style={{
                     background: savedIdsSet.has(activeFile.id) ? '#10b981' : '#a78bfa',
@@ -2405,6 +2621,146 @@ export default function Home() {
                 </div>
               )}
             </div>
+          ) : activeTab === 'library' ? (
+            <div className="animate-item">
+              <div className="card hero">
+                <div className="hero-top">
+                  <div>
+                    <span className="eyebrow">📚 المراجعات والامتحانات المشتركة</span>
+                    <h2>{currentLibrary.name}</h2>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      className="pill-btn soft"
+                      onClick={() => loadLibraryFolder(currentLibrary, true, false)}
+                      disabled={libraryLoading}
+                    >
+                      {libraryLoading ? 'جاري التحديث...' : 'تحديث 🔄'}
+                    </button>
+                    {libraryStack.length > 1 && (
+                      <button className="pill-btn" onClick={() => navigateLibraryTo(libraryStack.length - 2)}>
+                        رجوع ↩
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="crumbs">
+                  {libraryStack.map((step, i) => (
+                    <span key={i} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <button
+                        className={`crumb ${i === libraryStack.length - 1 ? 'active' : ''}`}
+                        onClick={() => navigateLibraryTo(i)}
+                      >
+                        {step.name}
+                      </button>
+                      {i < libraryStack.length - 1 && <span style={{ color: 'var(--sub)' }}>/</span>}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <input
+                type="text"
+                className="search"
+                value={librarySearch}
+                onChange={(e) => setLibrarySearch(e.target.value)}
+                placeholder={`🔍 ابحث داخل ${currentLibrary.name}...`}
+              />
+
+              {libraryLoading ? (
+                <div className="empty">
+                  <div className="big spin-icon">⏳</div>
+                  <p style={{ fontWeight: 700 }}>جاري تحميل ملفات المكتبة...</p>
+                </div>
+              ) : filteredLibraryItems.length === 0 ? (
+                <div className="card empty">
+                  <div className="big">📚</div>
+                  <p className="t">لا توجد ملفات أو مجلدات هنا حالياً</p>
+                  <p style={{ fontSize: 12.5 }}>
+                    أي مجلد أو ملف PDF يُرفع داخل مجلد <strong>pdfs</strong> سيظهر هنا للجميع تلقائياً.
+                  </p>
+                </div>
+              ) : (
+                <div className="list">
+                  {filteredLibraryItems.map((item) => {
+                    if (item.type === 'folder') {
+                      return (
+                        <div key={item.id} className="item animate-item">
+                          <div
+                            className="item-main"
+                            onClick={() => {
+                              setLibrarySearch('');
+                              loadLibraryFolder(item, false, true);
+                            }}
+                          >
+                            <div className="icon-box" style={{ background: 'var(--accent-soft)' }}>
+                              📁
+                            </div>
+                            <div style={{ minWidth: 0 }}>
+                              <div className="item-title">{item.name}</div>
+                              <div className="item-sub">مجلد مراجعات • اضغط للفتح</div>
+                            </div>
+                          </div>
+                          <button
+                            className="pill-btn soft"
+                            onClick={() => {
+                              setLibrarySearch('');
+                              loadLibraryFolder(item, false, true);
+                            }}
+                          >
+                            فتح 📂
+                          </button>
+                        </div>
+                      );
+                    }
+
+                    const isSaved = savedIdsSet.has(item.id);
+                    const isBusy = downloadingIds[item.id];
+                    const sizeMB = item.size ? (item.size / (1024 * 1024)).toFixed(1) + ' MB' : 'ملف PDF';
+
+                    return (
+                      <div key={item.id} className={`item animate-item ${isSaved ? 'saved' : ''}`}>
+                        <div className="item-main" onClick={() => handleOpenGithubFile(item)}>
+                          <div className="icon-box" style={{ background: 'rgba(251, 113, 133, 0.15)' }}>
+                            📕
+                          </div>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="item-title">{item.name}</div>
+                            <div className="item-sub">{sizeMB} • اضغط للفتح</div>
+                          </div>
+                        </div>
+
+                        <div className="item-actions">
+                          <button
+                            className="pill-btn soft"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSelectLectureForAi(item);
+                            }}
+                            title="اسأل الذكاء الاصطناعي"
+                          >
+                            🤖
+                          </button>
+                          <button
+                            className={`pill-btn ${isSaved ? 'ok' : 'soft'}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (isSaved) setActiveTab('downloads');
+                              else saveGithubFileOffline(item);
+                            }}
+                            disabled={isBusy}
+                          >
+                            {isBusy ? '⏳...' : isSaved ? 'محفوظ ✓' : 'تنزيل 📥'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           ) : (
             <div className="animate-item">
               <div className="card hero">
@@ -2693,6 +3049,18 @@ export default function Home() {
             <span>📥</span>
             <span>التنزيلات</span>
             {savedFiles.length > 0 && <span className="nav-count">{savedFiles.length}</span>}
+          </button>
+          <button
+            className={`nav-btn ${activeTab === 'library' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('library');
+              if (libraryStack[0]?.items?.length === 0) {
+                loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, false, false);
+              }
+            }}
+          >
+            <span>📚</span>
+            <span>المكتبة</span>
           </button>
           <button
             className={`nav-btn ${activeTab === 'ai' ? 'active' : ''}`}
