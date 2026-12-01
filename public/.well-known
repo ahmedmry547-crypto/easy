@@ -1,1 +1,9 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.easy_team_b16d.twa",
+        "sha256_cert_fingerprints": ["D0:63:1B:3A:39:BA:B4:37:F4:FF:B3:2A:05:F6:4C:CA:3B:E8:29:56:E9:03:DE:31:BF:95:A1:29:2D:34:95:C0"]
+      }
+    }]
 
