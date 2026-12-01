@@ -68,13 +68,26 @@ function getFileIcon(name = '') {
   return { icon: '📄', label: 'ملف دراسي', color: '#38bdf8' };
 }
 
-// عارض PDF مخصص للأندرويد يعمل بدون إنترنت 100%
+// عارض PDF مخصص للأندرويد يعمل بدون إنترنت 100% مع دعم التكبير والتصغير باللمس
 function OfflinePdfCanvasViewer({ blob }) {
+  const scrollRef = useRef(null);
   const containerRef = useRef(null);
   const [status, setStatus] = useState('جاري تجهيز صفحات الكتاب...');
+  const [zoom, setZoom] = useState(1);
+  const [baseWidth, setBaseWidth] = useState(360);
+
+  const zoomRef = useRef(1);
+  const pinchStateRef = useRef({ active: false, startDist: 0, startZoom: 1 });
+  const lastTapRef = useRef(0);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
 
   useEffect(() => {
     let cancelled = false;
+    setZoom(1);
+    zoomRef.current = 1;
 
     async function renderPdf() {
       try {
@@ -104,19 +117,25 @@ function OfflinePdfCanvasViewer({ blob }) {
         containerRef.current.innerHTML = '';
         setStatus('');
 
+        const desiredWidth = Math.min(window.innerWidth - 24, 800);
+        setBaseWidth(desiredWidth);
+
+        // دقة عالية للحفاظ على وضوح الخط العربي عند التكبير
+        const renderMultiplier = Math.max(window.devicePixelRatio || 2, 2.5);
+
         for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
           if (cancelled) break;
           const page = await pdf.getPage(pageNum);
           const unscaledViewport = page.getViewport({ scale: 1 });
-          const desiredWidth = Math.min(window.innerWidth - 24, 800);
-          const scale = (desiredWidth / unscaledViewport.width) * (window.devicePixelRatio || 1.5);
+          const scale = (desiredWidth / unscaledViewport.width) * renderMultiplier;
           const viewport = page.getViewport({ scale });
 
           const canvas = document.createElement('canvas');
           canvas.width = viewport.width;
           canvas.height = viewport.height;
-          canvas.style.width = desiredWidth + 'px';
+          canvas.style.width = '100%';
           canvas.style.height = 'auto';
+          canvas.style.display = 'block';
           canvas.style.borderRadius = '10px';
           canvas.style.marginBottom = '12px';
           canvas.style.background = '#fff';
@@ -139,24 +158,184 @@ function OfflinePdfCanvasViewer({ blob }) {
     };
   }, [blob]);
 
+  const applyZoom = (nextZoom, centerX = null, centerY = null) => {
+    const clamped = Math.min(Math.max(nextZoom, 1), 3.5);
+    const prevZoom = zoomRef.current;
+    if (Math.abs(clamped - prevZoom) < 0.005) return;
+
+    const el = scrollRef.current;
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      const focalX = centerX !== null ? centerX - rect.left : rect.width / 2;
+      const focalY = centerY !== null ? centerY - rect.top : rect.height / 2;
+      const ratio = clamped / prevZoom;
+
+      const targetScrollLeft = (el.scrollLeft + focalX) * ratio - focalX;
+      const targetScrollTop = (el.scrollTop + focalY) * ratio - focalY;
+
+      zoomRef.current = clamped;
+      setZoom(clamped);
+
+      requestAnimationFrame(() => {
+        if (scrollRef.current) {
+          scrollRef.current.scrollLeft = targetScrollLeft;
+          scrollRef.current.scrollTop = targetScrollTop;
+        }
+      });
+    } else {
+      zoomRef.current = clamped;
+      setZoom(clamped);
+    }
+  };
+
+  const getTouchDistance = (t1, t2) => {
+    const dx = t1.clientX - t2.clientX;
+    const dy = t1.clientY - t2.clientY;
+    return Math.hypot(dx, dy);
+  };
+
+  const handleTouchStart = (e) => {
+    if (e.touches.length === 2) {
+      pinchStateRef.current = {
+        active: true,
+        startDist: getTouchDistance(e.touches[0], e.touches[1]),
+        startZoom: zoomRef.current,
+      };
+    } else if (e.touches.length === 1) {
+      const now = Date.now();
+      if (now - lastTapRef.current < 280) {
+        const touch = e.touches[0];
+        const next = zoomRef.current > 1.2 ? 1 : 2.1;
+        applyZoom(next, touch.clientX, touch.clientY);
+        lastTapRef.current = 0;
+      } else {
+        lastTapRef.current = now;
+      }
+    }
+  };
+
+  const handleTouchMove = (e) => {
+    if (e.touches.length === 2 && pinchStateRef.current.active) {
+      if (e.cancelable) e.preventDefault();
+      const currentDist = getTouchDistance(e.touches[0], e.touches[1]);
+      const scaleFactor = currentDist / pinchStateRef.current.startDist;
+      const nextZoom = pinchStateRef.current.startZoom * scaleFactor;
+      const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      applyZoom(nextZoom, midX, midY);
+    }
+  };
+
+  const handleTouchEnd = (e) => {
+    if (e.touches.length < 2) {
+      pinchStateRef.current.active = false;
+    }
+  };
+
   return (
-    <div
-      style={{
-        flex: 1,
-        overflowY: 'auto',
-        padding: '14px 12px',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        background: '#0b1120',
-      }}
-    >
-      {status && (
-        <p style={{ color: '#94a3b8', fontWeight: 700, marginTop: 40, textAlign: 'center', padding: '0 20px' }}>
-          {status}
-        </p>
+    <div style={{ position: 'relative', flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <div
+        ref={scrollRef}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        style={{
+          flex: 1,
+          overflow: 'auto',
+          WebkitOverflowScrolling: 'touch',
+          touchAction: zoom > 1 ? 'pan-x pan-y' : 'pan-y',
+          padding: '14px 12px 70px',
+          background: '#0b1120',
+        }}
+      >
+        {status && (
+          <p style={{ color: '#94a3b8', fontWeight: 700, marginTop: 40, textAlign: 'center', padding: '0 20px' }}>
+            {status}
+          </p>
+        )}
+        <div
+          ref={containerRef}
+          style={{
+            width: `${baseWidth * zoom}px`,
+            margin: zoom <= 1 ? '0 auto' : '0',
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        />
+      </div>
+
+      {!status && (
+        <div
+          dir="ltr"
+          style={{
+            position: 'absolute',
+            bottom: 16,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            background: 'rgba(19, 29, 49, 0.92)',
+            border: '1px solid #23324d',
+            borderRadius: 999,
+            padding: '6px 12px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+            zIndex: 20,
+          }}
+        >
+          <button
+            onClick={() => applyZoom(zoom - 0.35)}
+            disabled={zoom <= 1}
+            style={{
+              width: 30,
+              height: 30,
+              borderRadius: '50%',
+              border: 'none',
+              background: zoom <= 1 ? '#1e293b' : '#38bdf8',
+              color: zoom <= 1 ? '#64748b' : '#0b1120',
+              fontWeight: 900,
+              fontSize: 16,
+              cursor: 'pointer',
+            }}
+          >
+            −
+          </button>
+
+          <button
+            onClick={() => applyZoom(1)}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: '#f8fafc',
+              fontFamily: 'inherit',
+              fontWeight: 800,
+              fontSize: 12,
+              minWidth: 46,
+              cursor: 'pointer',
+            }}
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+
+          <button
+            onClick={() => applyZoom(zoom + 0.35)}
+            disabled={zoom >= 3.5}
+            style={{
+              width: 30,
+              height: 30,
+              borderRadius: '50%',
+              border: 'none',
+              background: zoom >= 3.5 ? '#1e293b' : '#38bdf8',
+              color: zoom >= 3.5 ? '#64748b' : '#0b1120',
+              fontWeight: 900,
+              fontSize: 16,
+              cursor: 'pointer',
+            }}
+          >
+            +
+          </button>
+        </div>
       )}
-      <div ref={containerRef} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }} />
     </div>
   );
 }
@@ -233,11 +412,9 @@ export default function Home() {
   };
 
   useEffect(() => {
-    // تسجيل Service Worker لتشغيل التطبيق بدون إنترنت
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
-    // تحميل محرك قراءة الـ PDF مسبقاً ليعمل أوفلاين
     if (!window.pdfjsLib) {
       const s = document.createElement('script');
       s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
@@ -481,7 +658,7 @@ export default function Home() {
     <>
       <Head>
         <title>دفتري | المنصة الدراسية</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5" />
         <meta name="theme-color" content="#0b1120" />
         <link rel="manifest" href="/manifest.json" />
         <link
