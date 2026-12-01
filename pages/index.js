@@ -134,25 +134,13 @@ function sanitizeFileName(name = '') {
   return cleaned || 'محاضرة';
 }
 
-function downloadTextFile(fileName, content) {
-  // BOM (\uFEFF) يضمن ظهور العربي سليماً في Notepad وتطبيقات الموبايل
-  const blob = new Blob(['\uFEFF' + content], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
-}
-
 function getFileIcon(name = '') {
   const lower = name.toLowerCase();
   if (lower.endsWith('.pdf')) return { icon: '📕', label: 'ملف PDF', color: '#fb7185' };
   if (lower.match(/\.(mp3|wav|m4a|ogg)$/)) return { icon: '🎧', label: 'تسجيل صوتي', color: '#c084fc' };
   if (lower.match(/\.(jpg|jpeg|png|webp)$/)) return { icon: '🖼️', label: 'صورة / سبورة', color: '#34d399' };
   if (lower.match(/\.(mp4|mkv|webm)$/)) return { icon: '🎬', label: 'فيديو شرح', color: '#fbbf24' };
+  if (lower.endsWith('.txt')) return { icon: '📝', label: 'ملف نصي', color: '#38bdf8' };
   return { icon: '📄', label: 'ملف دراسي', color: '#38bdf8' };
 }
 
@@ -170,6 +158,44 @@ function guessMime(name = '') {
   if (l.endsWith('.webm')) return 'video/webm';
   if (l.endsWith('.mkv')) return 'video/x-matroska';
   return 'application/octet-stream';
+}
+
+function OfflineTextViewer({ blob }) {
+  const [text, setText] = useState('جاري فتح الملف...');
+  useEffect(() => {
+    let cancelled = false;
+    blob
+      .text()
+      .then((t) => {
+        if (!cancelled) setText(t);
+      })
+      .catch(() => {
+        if (!cancelled) setText('تعذر فتح الملف النصي.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [blob]);
+
+  return (
+    <div
+      dir="rtl"
+      style={{
+        flex: 1,
+        overflow: 'auto',
+        padding: '18px 16px 40px',
+        background: '#060914',
+        color: '#f4f6ff',
+        fontSize: 15,
+        lineHeight: 1.9,
+        whiteSpace: 'pre-wrap',
+        wordBreak: 'break-word',
+        WebkitOverflowScrolling: 'touch',
+      }}
+    >
+      {text}
+    </div>
+  );
 }
 
 const MIN_ZOOM = 1;
@@ -904,7 +930,7 @@ export default function Home() {
     }
   };
 
-  const handleSaveAiResult = () => {
+  const handleSaveAiResult = async () => {
     const label = AI_ACTION_LABELS[aiResultAction];
     if (!aiResponse || !label) return;
 
@@ -921,10 +947,32 @@ export default function Home() {
       ].join('\r\n');
 
       const body = aiResponse.replace(/\r?\n/g, '\r\n');
-      const fileName = `${sanitizeFileName(lectureName)}_${aiResultAction}.txt`;
+      // BOM (\uFEFF) يضمن ظهور العربي سليماً لو فتحت الملف خارج التطبيق
+      const blob = new Blob(['\uFEFF' + header + body + '\r\n'], {
+        type: 'text/plain;charset=utf-8',
+      });
 
-      downloadTextFile(fileName, `${header}${body}\r\n`);
-      showToast(`💾 تم حفظ "${fileName}" في التنزيلات`, 'success');
+      // اسم غير مكرر داخل نفس المجلد
+      const baseName = `${sanitizeFileName(lectureName)}_${aiResultAction}`;
+      let fileName = `${baseName}.txt`;
+      let n = 2;
+      while (savedFiles.some((f) => f.folderId === 'root' && f.name === fileName)) {
+        fileName = `${baseName} (${n++}).txt`;
+      }
+
+      await dbPut('files', {
+        id: 'ai_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+        name: fileName,
+        mimeType: 'text/plain',
+        blob,
+        size: blob.size,
+        folderId: 'root',
+        savedAt: Date.now(),
+        aiGenerated: true,
+      });
+
+      await loadOfflineVault();
+      showToast(`💾 تم حفظ "${fileName}" في قسم التنزيلات`, 'success');
     } catch (e) {
       showToast('❌ تعذر حفظ الملف', 'warn');
     }
@@ -1057,6 +1105,8 @@ export default function Home() {
   const lowerName = activeFile?.name?.toLowerCase() || '';
   const mime = activeFile?.mimeType || '';
   const isLocalPdf = activeFile?.isLocal && (lowerName.endsWith('.pdf') || mime === 'application/pdf');
+  const isLocalText =
+    activeFile?.isLocal && (lowerName.endsWith('.txt') || mime.startsWith('text/plain'));
   const isLocalAudio =
     activeFile?.isLocal && (lowerName.match(/\.(mp3|wav|m4a|ogg)$/) || mime.startsWith('audio/'));
   const isLocalImage =
@@ -1878,6 +1928,8 @@ export default function Home() {
 
             {isLocalPdf && activeFile.blob ? (
               <OfflinePdfCanvasViewer blob={activeFile.blob} />
+            ) : isLocalText && activeFile.blob ? (
+              <OfflineTextViewer blob={activeFile.blob} />
             ) : isLocalAudio ? (
               <div className="viewer-center">
                 <div style={{ fontSize: 68 }}>🎧</div>
@@ -2247,7 +2299,7 @@ export default function Home() {
                             <div style={{ minWidth: 0 }}>
                               <div className="item-title">{fileObj.name}</div>
                               <div className="item-sub" style={{ color: 'var(--ok)', fontWeight: 700 }}>
-                                {fileObj.uploaded ? 'مرفوع من جهازك' : 'محفوظ أوفلاين'}
+                                {fileObj.aiGenerated ? 'نتيجة المساعد الذكي' : fileObj.uploaded ? 'مرفوع من جهازك' : 'محفوظ أوفلاين'}
                                 {sizeMB && ` • ${sizeMB}`}
                               </div>
                             </div>
