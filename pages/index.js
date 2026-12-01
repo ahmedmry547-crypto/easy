@@ -117,6 +117,36 @@ function getTodayKey() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+const AI_ACTION_LABELS = {
+  summary: 'ملخص شامل',
+  explain: 'شرح مبسط',
+  quiz: 'كويز سريع',
+  exam: 'امتحان متوقع',
+};
+
+function sanitizeFileName(name = '') {
+  const cleaned = name
+    .replace(/\.pdf$/i, '')
+    .replace(/[\\/:*?"<>|\u0000-\u001F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return cleaned || 'محاضرة';
+}
+
+function downloadTextFile(fileName, content) {
+  // BOM (\uFEFF) يضمن ظهور العربي سليماً في Notepad وتطبيقات الموبايل
+  const blob = new Blob(['\uFEFF' + content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
 function getFileIcon(name = '') {
   const lower = name.toLowerCase();
   if (lower.endsWith('.pdf')) return { icon: '📕', label: 'ملف PDF', color: '#fb7185' };
@@ -456,6 +486,7 @@ export default function Home() {
   const [aiActiveAction, setAiActiveAction] = useState('');
   const [aiResponse, setAiResponse] = useState('');
   const [aiWasCached, setAiWasCached] = useState(false);
+  const [aiResultAction, setAiResultAction] = useState('');
   const [aiCustomQuestion, setAiCustomQuestion] = useState('');
   const [aiUsedToday, setAiUsedToday] = useState(0);
   const [aiSearch, setAiSearch] = useState('');
@@ -764,6 +795,7 @@ export default function Home() {
     setAiSelectedLecture(item);
     setAiExtractedText('');
     setAiResponse('');
+    setAiResultAction('');
     setAiWasCached(false);
     setAiExtracting(true);
 
@@ -839,6 +871,7 @@ export default function Home() {
     setAiGenerating(true);
     setAiActiveAction(action);
     setAiResponse('');
+    setAiResultAction('');
     setAiWasCached(false);
 
     try {
@@ -859,6 +892,7 @@ export default function Home() {
       }
 
       setAiResponse(data.result);
+      setAiResultAction(action);
       setAiWasCached(Boolean(data.cached));
       if (action === 'custom') {
         incrementDailyUsage();
@@ -867,6 +901,32 @@ export default function Home() {
       showToast('❌ ' + (err.message || 'تعذر الحصول على رد، جرب النسخ إلى ChatGPT أو Gemini'), 'warn');
     } finally {
       setAiGenerating(false);
+    }
+  };
+
+  const handleSaveAiResult = () => {
+    const label = AI_ACTION_LABELS[aiResultAction];
+    if (!aiResponse || !label) return;
+
+    try {
+      const lectureName = aiSelectedLecture?.name || 'محاضرة';
+      const header = [
+        'دفتري | المنصة الدراسية',
+        '========================================',
+        `المحاضرة: ${lectureName}`,
+        `النوع: ${label} (${aiResultAction})`,
+        `التاريخ: ${getTodayKey()}`,
+        '========================================',
+        '',
+      ].join('\r\n');
+
+      const body = aiResponse.replace(/\r?\n/g, '\r\n');
+      const fileName = `${sanitizeFileName(lectureName)}_${aiResultAction}.txt`;
+
+      downloadTextFile(fileName, `${header}${body}\r\n`);
+      showToast(`💾 تم حفظ "${fileName}" في التنزيلات`, 'success');
+    } catch (e) {
+      showToast('❌ تعذر حفظ الملف', 'warn');
     }
   };
 
@@ -2254,6 +2314,7 @@ export default function Home() {
                         setAiSelectedLecture(null);
                         setAiExtractedText('');
                         setAiResponse('');
+                        setAiResultAction('');
                       }}
                     >
                       تغيير المحاضرة ↩
@@ -2485,15 +2546,22 @@ export default function Home() {
                           {aiWasCached ? '⚡ محفوظ جاهز من الدفعة' : '✨ تم التوليد الآن'}
                         </span>
 
-                        <button
-                          className="pill-btn soft"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(aiResponse);
-                            showToast('📋 تم نسخ الإجابة!', 'success');
-                          }}
-                        >
-                          نسخ النتيجة 📋
-                        </button>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {AI_ACTION_LABELS[aiResultAction] && (
+                            <button className="pill-btn ok" onClick={handleSaveAiResult}>
+                              حفظ في التنزيلات 💾
+                            </button>
+                          )}
+                          <button
+                            className="pill-btn soft"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(aiResponse);
+                              showToast('📋 تم نسخ الإجابة!', 'success');
+                            }}
+                          >
+                            نسخ النتيجة 📋
+                          </button>
+                        </div>
                       </div>
                       <div>{aiResponse}</div>
                     </div>
