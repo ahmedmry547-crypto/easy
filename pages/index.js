@@ -34,6 +34,24 @@ function isDownloadedLecturePdf(fileObj) {
   return Boolean(isPdf && fileObj.blob);
 }
 
+function isAiSupportedFile(name = '', mimeType = '') {
+  const lower = (name || '').toLowerCase();
+  if (/\.(pdf|pptx|docx|xlsx|txt)$/i.test(lower)) return true;
+  return (
+    mimeType === 'application/pdf' ||
+    mimeType === 'text/plain' ||
+    mimeType === 'application/vnd.openxmlformats-officedocument.presentationml.presentation' ||
+    mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    mimeType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  );
+}
+
+function isOfficeFile(name = '', mimeType = '') {
+  const lower = (name || '').toLowerCase();
+  if (/\.(pptx?|docx?|xlsx?)$/i.test(lower)) return true;
+  return /officedocument|msword|ms-excel|ms-powerpoint/i.test(mimeType || '');
+}
+
 function openDB() {
   return new Promise((resolve, reject) => {
     if (typeof window === 'undefined') return reject('No window');
@@ -89,31 +107,63 @@ function sortTree(nodes) {
   return nodes;
 }
 
-function flattenPdfFiles(nodes, pathPrefix = '') {
+function flattenAiFiles(nodes, pathPrefix = '') {
   let list = [];
   for (const node of nodes || []) {
     if (node.type === 'folder') {
       const nextPath = pathPrefix ? `${pathPrefix} / ${node.name}` : node.name;
-      list = list.concat(flattenPdfFiles(node.children || [], nextPath));
-    } else if (node.type === 'file' && node.name?.toLowerCase().endsWith('.pdf')) {
+      list = list.concat(flattenAiFiles(node.children || [], nextPath));
+    } else if (node.type === 'file' && isAiSupportedFile(node.name, node.mimeType)) {
       list.push({ ...node, folderPath: pathPrefix || 'الرئيسية' });
     }
   }
   return list;
 }
 
+function loadExternalScript(src) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) {
+      if (existing.dataset.loaded === '1') return resolve();
+      existing.addEventListener('load', resolve, { once: true });
+      existing.addEventListener('error', reject, { once: true });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = src;
+    script.onload = () => {
+      script.dataset.loaded = '1';
+      resolve();
+    };
+    script.onerror = reject;
+    document.head.appendChild(script);
+  });
+}
+
 async function ensurePdfJsLoaded() {
   if (!window.pdfjsLib) {
-    await new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-      script.onload = resolve;
-      script.onerror = reject;
-      document.head.appendChild(script);
-    });
+    await loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
   }
   window.pdfjsLib.GlobalWorkerOptions.workerSrc =
     'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+}
+
+async function ensureJsZipLoaded() {
+  if (!window.JSZip) {
+    await loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
+  }
+}
+
+async function ensureMammothLoaded() {
+  if (!window.mammoth) {
+    await loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js');
+  }
+}
+
+async function ensureXlsxLoaded() {
+  if (!window.XLSX) {
+    await loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+  }
 }
 
 async function extractTextFromPdfBlob(blob) {
@@ -139,6 +189,133 @@ async function extractTextFromPdfBlob(blob) {
   return fullText.trim();
 }
 
+async function extractTextFromOfficeBlob(blob, lowerName) {
+  await ensureJsZipLoaded();
+  const arrayBuffer = await blob.arrayBuffer();
+  const zip = await window.JSZip.loadAsync(arrayBuffer);
+  const parser = new DOMParser();
+
+  if (lowerName.endsWith('.pptx')) {
+    const slideFiles = Object.keys(zip.files)
+      .filter((p) => /^ppt\/slides\/slide\d+\.xml$/i.test(p))
+      .sort((a, b) => {
+        const na = parseInt(a.match(/slide(\d+)\.xml/i)?.[1] || '0', 10);
+        const nb = parseInt(b.match(/slide(\d+)\.xml/i)?.[1] || '0', 10);
+        return na - nb;
+      });
+
+    let out = '';
+    for (let i = 0; i < slideFiles.length; i++) {
+      const xmlStr = await zip.files[slideFiles[i]].async('string');
+      const doc = parser.parseFromString(xmlStr, 'application/xml');
+      const paragraphs = Array.from(doc.getElementsByTagNameNS('*', 'p'));
+      const lines = paragraphs
+        .map((p) =>
+          Array.from(p.getElementsByTagNameNS('*', 't'))
+            .map((t) => t.textContent || '')
+            .join('')
+            .trim()
+        )
+        .filter(Boolean);
+      if (lines.length > 0) {
+        out += `\n--- شريحة ${i + 1} ---\n${lines.join('\n')}`;
+      }
+      if (out.length > 35000) break;
+    }
+    return out.trim();
+  }
+
+  if (lowerName.endsWith('.docx')) {
+    const docFile = zip.file('word/document.xml');
+    if (!docFile) return '';
+    const xmlStr = await docFile.async('string');
+    const doc = parser.parseFromString(xmlStr, 'application/xml');
+    const paragraphs = Array.from(doc.getElementsByTagNameNS('*', 'p'));
+    const lines = paragraphs
+      .map((p) =>
+        Array.from(p.getElementsByTagNameNS('*', 't'))
+          .map((t) => t.textContent || '')
+          .join('')
+          .trim()
+      )
+      .filter(Boolean);
+    return lines.join('\n').slice(0, 35000).trim();
+  }
+
+  if (lowerName.endsWith('.xlsx')) {
+    const sharedStrings = [];
+    const ssFile = zip.file('xl/sharedStrings.xml');
+    if (ssFile) {
+      const ssXml = await ssFile.async('string');
+      const ssDoc = parser.parseFromString(ssXml, 'application/xml');
+      const siList = Array.from(ssDoc.getElementsByTagNameNS('*', 'si'));
+      for (const si of siList) {
+        const text = Array.from(si.getElementsByTagNameNS('*', 't'))
+          .map((t) => t.textContent || '')
+          .join('');
+        sharedStrings.push(text);
+      }
+    }
+
+    const sheetFiles = Object.keys(zip.files)
+      .filter((p) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(p))
+      .sort((a, b) => {
+        const na = parseInt(a.match(/sheet(\d+)\.xml/i)?.[1] || '0', 10);
+        const nb = parseInt(b.match(/sheet(\d+)\.xml/i)?.[1] || '0', 10);
+        return na - nb;
+      });
+
+    let out = '';
+    for (let i = 0; i < sheetFiles.length; i++) {
+      const xmlStr = await zip.files[sheetFiles[i]].async('string');
+      const doc = parser.parseFromString(xmlStr, 'application/xml');
+      const rows = Array.from(doc.getElementsByTagNameNS('*', 'row'));
+      const rowLines = [];
+      for (const row of rows) {
+        const cells = Array.from(row.getElementsByTagNameNS('*', 'c'));
+        const vals = cells
+          .map((c) => {
+            const type = c.getAttribute('t');
+            if (type === 's') {
+              const vNode = c.getElementsByTagNameNS('*', 'v')[0];
+              const idx = vNode ? parseInt(vNode.textContent || '-1', 10) : -1;
+              return idx >= 0 && sharedStrings[idx] !== undefined ? sharedStrings[idx].trim() : '';
+            }
+            if (type === 'inlineStr') {
+              return Array.from(c.getElementsByTagNameNS('*', 't'))
+                .map((t) => t.textContent || '')
+                .join('')
+                .trim();
+            }
+            const vNode = c.getElementsByTagNameNS('*', 'v')[0];
+            return vNode ? (vNode.textContent || '').trim() : '';
+          })
+          .filter(Boolean);
+        if (vals.length > 0) rowLines.push(vals.join(' | '));
+      }
+      if (rowLines.length > 0) {
+        out += `\n--- شيت ${i + 1} ---\n${rowLines.join('\n')}`;
+      }
+      if (out.length > 35000) break;
+    }
+    return out.trim();
+  }
+
+  return '';
+}
+
+async function extractTextFromFileBlob(blob, fileName = '', mimeType = '') {
+  const lower = (fileName || '').toLowerCase();
+  if (lower.endsWith('.txt') || mimeType.startsWith('text/plain')) {
+    const txt = await blob.text();
+    return txt.slice(0, 35000).trim();
+  }
+  if (lower.endsWith('.pptx') || lower.endsWith('.docx') || lower.endsWith('.xlsx')) {
+    return await extractTextFromOfficeBlob(blob, lower);
+  }
+  return await extractTextFromPdfBlob(blob);
+}
+
 function getTodayKey() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -160,15 +337,15 @@ const AI_KIND_TAGS = {
   custom: { tag: 'سؤال', icon: '💬', color: '#a78bfa' },
 };
 
-const ALLOWED_UPLOAD_EXT = /\.(pdf|txt|mp3|wav|m4a|ogg|png|jpe?g|webp|mp4|webm|mkv)$/i;
-const ALLOWED_UPLOAD_MIME = /^(application\/pdf|text\/plain|audio\/|image\/|video\/)/i;
+const ALLOWED_UPLOAD_EXT = /\.(pdf|txt|pptx?|docx?|xlsx?|mp3|wav|m4a|ogg|png|jpe?g|webp|mp4|webm|mkv)$/i;
+const ALLOWED_UPLOAD_MIME = /^(application\/(pdf|vnd\.openxmlformats|vnd\.ms-|msword)|text\/plain|audio\/|image\/|video\/)/i;
 function isAllowedUpload(file) {
   return ALLOWED_UPLOAD_EXT.test(file.name || '') || ALLOWED_UPLOAD_MIME.test(file.type || '');
 }
 
 function sanitizeFileName(name = '') {
   const cleaned = name
-    .replace(/\.pdf$/i, '')
+    .replace(/\.(pdf|pptx?|docx?|xlsx?|txt)$/i, '')
     .replace(/[\\/:*?"<>|\u0000-\u001F]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -179,6 +356,9 @@ function sanitizeFileName(name = '') {
 function getFileIcon(name = '') {
   const lower = name.toLowerCase();
   if (lower.endsWith('.pdf')) return { icon: '📕', label: 'ملف PDF', color: '#fb7185' };
+  if (lower.match(/\.(pptx|ppt)$/)) return { icon: '📽️', label: 'عرض تقديمي PowerPoint', color: '#f97316' };
+  if (lower.match(/\.(xlsx|xls)$/)) return { icon: '📊', label: 'ملف إكسيل Excel', color: '#10b981' };
+  if (lower.match(/\.(docx|doc)$/)) return { icon: '📘', label: 'مستند وورد Word', color: '#3b82f6' };
   if (lower.match(/\.(mp3|wav|m4a|ogg)$/)) return { icon: '🎧', label: 'تسجيل صوتي', color: '#c084fc' };
   if (lower.match(/\.(jpg|jpeg|png|webp)$/)) return { icon: '🖼️', label: 'صورة / سبورة', color: '#34d399' };
   if (lower.match(/\.(mp4|mkv|webm)$/)) return { icon: '🎬', label: 'فيديو شرح', color: '#fbbf24' };
@@ -189,6 +369,12 @@ function getFileIcon(name = '') {
 function guessMime(name = '') {
   const l = name.toLowerCase();
   if (l.endsWith('.pdf')) return 'application/pdf';
+  if (l.endsWith('.pptx')) return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  if (l.endsWith('.ppt')) return 'application/vnd.ms-powerpoint';
+  if (l.endsWith('.docx')) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  if (l.endsWith('.doc')) return 'application/msword';
+  if (l.endsWith('.xlsx')) return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  if (l.endsWith('.xls')) return 'application/vnd.ms-excel';
   if (l.endsWith('.mp3')) return 'audio/mpeg';
   if (l.endsWith('.wav')) return 'audio/wav';
   if (l.endsWith('.m4a')) return 'audio/mp4';
@@ -201,6 +387,17 @@ function guessMime(name = '') {
   if (l.endsWith('.mkv')) return 'video/x-matroska';
   if (l.endsWith('.txt')) return 'text/plain';
   return 'application/octet-stream';
+}
+
+function triggerDeviceDownload(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName || 'file';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
 function OfflineTextViewer({ blob }) {
@@ -237,6 +434,443 @@ function OfflineTextViewer({ blob }) {
       }}
     >
       {text}
+    </div>
+  );
+}
+
+// ===== عارض ملفات الأوفيس المدمج (PowerPoint / Word / Excel) =====
+function OfflineOfficeViewer({ blob, fileName = '' }) {
+  const [status, setStatus] = useState('جاري تجهيز الملف للعرض...');
+  const [mode, setMode] = useState(''); // 'pptx' | 'docx' | 'xlsx' | 'fallback'
+  const [slides, setSlides] = useState([]);
+  const [docxHtml, setDocxHtml] = useState('');
+  const [sheets, setSheets] = useState([]);
+  const [activeSheetIdx, setActiveSheetIdx] = useState(0);
+  const [fallbackText, setFallbackText] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    const createdUrls = [];
+    const lower = (fileName || '').toLowerCase();
+
+    async function buildOfficeView() {
+      try {
+        const arrayBuffer = await blob.arrayBuffer();
+
+        if (lower.endsWith('.pptx')) {
+          await ensureJsZipLoaded();
+          const zip = await window.JSZip.loadAsync(arrayBuffer);
+          const parser = new DOMParser();
+
+          const slideFiles = Object.keys(zip.files)
+            .filter((p) => /^ppt\/slides\/slide\d+\.xml$/i.test(p))
+            .sort((a, b) => {
+              const na = parseInt(a.match(/slide(\d+)\.xml/i)?.[1] || '0', 10);
+              const nb = parseInt(b.match(/slide(\d+)\.xml/i)?.[1] || '0', 10);
+              return na - nb;
+            });
+
+          const parsedSlides = [];
+          for (let i = 0; i < slideFiles.length; i++) {
+            const slidePath = slideFiles[i];
+            const xmlStr = await zip.files[slidePath].async('string');
+            const doc = parser.parseFromString(xmlStr, 'application/xml');
+
+            // استخراج النصوص مرتبة حسب الفقرات
+            const paragraphs = Array.from(doc.getElementsByTagNameNS('*', 'p'));
+            const lines = paragraphs
+              .map((p) =>
+                Array.from(p.getElementsByTagNameNS('*', 't'))
+                  .map((t) => t.textContent || '')
+                  .join('')
+                  .trim()
+              )
+              .filter(Boolean);
+
+            // استخراج الجداول إن وجدت في الشريحة
+            const tables = Array.from(doc.getElementsByTagNameNS('*', 'tbl')).map((tbl) => {
+              const rows = Array.from(tbl.getElementsByTagNameNS('*', 'tr'));
+              return rows.map((tr) =>
+                Array.from(tr.getElementsByTagNameNS('*', 'tc')).map((tc) =>
+                  Array.from(tc.getElementsByTagNameNS('*', 't'))
+                    .map((t) => t.textContent || '')
+                    .join(' ')
+                    .trim()
+                )
+              );
+            });
+
+            // استخراج الصور المرتبطة بالشريحة
+            const slideNum = slidePath.match(/slide(\d+)\.xml/i)?.[1];
+            const relsPath = `ppt/slides/_rels/slide${slideNum}.xml.rels`;
+            const slideImages = [];
+            if (zip.files[relsPath]) {
+              const relsXml = await zip.files[relsPath].async('string');
+              const relsDoc = parser.parseFromString(relsXml, 'application/xml');
+              const rels = Array.from(relsDoc.getElementsByTagName('Relationship'));
+              for (const rel of rels) {
+                const type = rel.getAttribute('Type') || '';
+                const target = rel.getAttribute('Target') || '';
+                if (type.includes('/image')) {
+                  const cleanPath = target.replace(/^\.\.\//, 'ppt/');
+                  if (zip.files[cleanPath]) {
+                    const imgBlob = await zip.files[cleanPath].async('blob');
+                    const imgUrl = URL.createObjectURL(imgBlob);
+                    createdUrls.push(imgUrl);
+                    slideImages.push(imgUrl);
+                  }
+                }
+              }
+            }
+
+            parsedSlides.push({
+              num: i + 1,
+              title: lines[0] || `شريحة ${i + 1}`,
+              bodyLines: lines.length > 1 ? lines.slice(1) : [],
+              tables,
+              images: slideImages,
+            });
+          }
+
+          if (!cancelled) {
+            setSlides(parsedSlides);
+            setMode('pptx');
+            setStatus('');
+          }
+          return;
+        }
+
+        if (lower.endsWith('.docx')) {
+          try {
+            await ensureMammothLoaded();
+            const result = await window.mammoth.convertToHtml({ arrayBuffer });
+            if (!cancelled) {
+              setDocxHtml(result.value || '<p>المستند فارغ.</p>');
+              setMode('docx');
+              setStatus('');
+            }
+            return;
+          } catch (mErr) {
+            // بديل أوفلاين إذا لم تُحمَّل مكتبة mammoth بعد
+            const txt = await extractTextFromOfficeBlob(blob, lower);
+            if (!cancelled) {
+              setFallbackText(txt || 'تعذر قراءة محتوى المستند.');
+              setMode('fallback');
+              setStatus('');
+            }
+            return;
+          }
+        }
+
+        if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+          try {
+            await ensureXlsxLoaded();
+            const wb = window.XLSX.read(arrayBuffer, { type: 'array' });
+            const parsedSheets = wb.SheetNames.map((name) => {
+              const ws = wb.Sheets[name];
+              const rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+              return { name, rows };
+            });
+            if (!cancelled) {
+              setSheets(parsedSheets);
+              setActiveSheetIdx(0);
+              setMode('xlsx');
+              setStatus('');
+            }
+            return;
+          } catch (xErr) {
+            if (lower.endsWith('.xlsx')) {
+              const txt = await extractTextFromOfficeBlob(blob, lower);
+              if (!cancelled) {
+                setFallbackText(txt || 'تعذر قراءة الجدول.');
+                setMode('fallback');
+                setStatus('');
+              }
+              return;
+            }
+            throw xErr;
+          }
+        }
+
+        // صيغ قديمة (.doc / .ppt)
+        if (!cancelled) {
+          setStatus('هذه الصيغة القديمة (.doc / .ppt) تحتاج فتحها بتطبيق خارجي — اضغط "حفظ على الهاتف 📲" بالأعلى.');
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setStatus('تعذر عرض الملف داخل التطبيق. يمكنك تنزيله على هاتفك من الزر بالأعلى.');
+        }
+      }
+    }
+
+    buildOfficeView();
+    return () => {
+      cancelled = true;
+      createdUrls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [blob, fileName]);
+
+  if (status) {
+    return (
+      <div className="viewer-center" style={{ textAlign: 'center' }}>
+        <div style={{ fontSize: 46 }}>📄</div>
+        <p style={{ color: '#cbd5ff', fontWeight: 700, maxWidth: 360, lineHeight: 1.8 }}>{status}</p>
+      </div>
+    );
+  }
+
+  if (mode === 'pptx') {
+    return (
+      <div
+        dir="auto"
+        style={{
+          flex: 1,
+          overflow: 'auto',
+          padding: '16px 14px 60px',
+          background: '#060914',
+          WebkitOverflowScrolling: 'touch',
+        }}
+      >
+        <div style={{ maxWidth: 760, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {slides.length === 0 ? (
+            <p style={{ color: '#94a3b8', textAlign: 'center', marginTop: 40 }}>لا توجد شرائح قابلة للعرض.</p>
+          ) : (
+            slides.map((sl) => (
+              <div
+                key={sl.num}
+                style={{
+                  background: '#ffffff',
+                  color: '#141833',
+                  borderRadius: 16,
+                  padding: '20px 18px',
+                  boxShadow: '0 8px 26px rgba(0,0,0,0.45)',
+                  borderTop: '4px solid #7c3aed',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: 12,
+                    paddingBottom: 8,
+                    borderBottom: '1px solid #e5e7eb',
+                    fontSize: 12,
+                    fontWeight: 800,
+                    color: '#6d28d9',
+                  }}
+                >
+                  <span>
+                    شريحة {sl.num} من {slides.length}
+                  </span>
+                  <span>PowerPoint</span>
+                </div>
+
+                <h3 style={{ fontSize: 18, fontWeight: 900, marginBottom: 10, lineHeight: 1.5 }}>{sl.title}</h3>
+
+                {sl.bodyLines.length > 0 && (
+                  <ul style={{ paddingInlineStart: 20, display: 'flex', flexDirection: 'column', gap: 7, fontSize: 14.5, lineHeight: 1.75 }}>
+                    {sl.bodyLines.map((line, i) => (
+                      <li key={i}>{line}</li>
+                    ))}
+                  </ul>
+                )}
+
+                {sl.tables.map((tbl, tIdx) => (
+                  <div key={tIdx} style={{ overflowX: 'auto', marginTop: 12 }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                      <tbody>
+                        {tbl.map((row, rIdx) => (
+                          <tr key={rIdx} style={{ background: rIdx === 0 ? '#f3f4fb' : '#fff' }}>
+                            {row.map((cell, cIdx) => (
+                              <td
+                                key={cIdx}
+                                style={{
+                                  border: '1px solid #d1d5db',
+                                  padding: '7px 10px',
+                                  fontWeight: rIdx === 0 ? 800 : 500,
+                                }}
+                              >
+                                {cell}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ))}
+
+                {sl.images.length > 0 && (
+                  <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {sl.images.map((src, imIdx) => (
+                      <img
+                        key={imIdx}
+                        src={src}
+                        alt={`slide-${sl.num}-img-${imIdx}`}
+                        style={{ maxWidth: '100%', borderRadius: 10, border: '1px solid #e5e7eb' }}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (mode === 'docx') {
+    return (
+      <div
+        dir="auto"
+        style={{
+          flex: 1,
+          overflow: 'auto',
+          padding: '16px 12px 60px',
+          background: '#060914',
+          WebkitOverflowScrolling: 'touch',
+        }}
+      >
+        <div
+          className="docx-paper"
+          dangerouslySetInnerHTML={{ __html: docxHtml }}
+          style={{
+            maxWidth: 760,
+            margin: '0 auto',
+            background: '#ffffff',
+            color: '#141833',
+            borderRadius: 14,
+            padding: '24px 20px',
+            boxShadow: '0 8px 26px rgba(0,0,0,0.45)',
+            fontSize: 15,
+            lineHeight: 1.85,
+            overflowX: 'auto',
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (mode === 'xlsx') {
+    const activeSheet = sheets[activeSheetIdx] || { name: '', rows: [] };
+    return (
+      <div
+        style={{
+          flex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+          background: '#060914',
+        }}
+      >
+        {sheets.length > 1 && (
+          <div
+            dir="auto"
+            style={{
+              display: 'flex',
+              gap: 8,
+              padding: '10px 14px',
+              background: '#11162e',
+              borderBottom: '1px solid rgba(255,255,255,0.09)',
+              overflowX: 'auto',
+            }}
+          >
+            {sheets.map((sh, idx) => (
+              <button
+                key={idx}
+                onClick={() => setActiveSheetIdx(idx)}
+                style={{
+                  padding: '6px 14px',
+                  borderRadius: 999,
+                  border: 'none',
+                  fontWeight: 800,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  background: idx === activeSheetIdx ? 'linear-gradient(135deg, #7c3aed, #06b6d4)' : 'rgba(255,255,255,0.08)',
+                  color: '#fff',
+                }}
+              >
+                📊 {sh.name}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div
+          dir="auto"
+          style={{
+            flex: 1,
+            overflow: 'auto',
+            padding: '14px 12px 60px',
+            WebkitOverflowScrolling: 'touch',
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 920,
+              margin: '0 auto',
+              background: '#ffffff',
+              color: '#141833',
+              borderRadius: 14,
+              overflowX: 'auto',
+              boxShadow: '0 8px 26px rgba(0,0,0,0.45)',
+            }}
+          >
+            {activeSheet.rows.length === 0 ? (
+              <p style={{ padding: 24, textAlign: 'center', color: '#6b7194' }}>هذا الشيت فارغ.</p>
+            ) : (
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13.5 }}>
+                <tbody>
+                  {activeSheet.rows.map((row, rIdx) => (
+                    <tr
+                      key={rIdx}
+                      style={{
+                        background: rIdx === 0 ? '#ede9fe' : rIdx % 2 === 0 ? '#ffffff' : '#f8fafc',
+                      }}
+                    >
+                      {row.map((cell, cIdx) => (
+                        <td
+                          key={cIdx}
+                          style={{
+                            border: '1px solid #d1d5db',
+                            padding: '9px 12px',
+                            fontWeight: rIdx === 0 ? 800 : 500,
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {cell !== null && cell !== undefined ? String(cell) : ''}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      dir="auto"
+      style={{
+        flex: 1,
+        overflow: 'auto',
+        padding: '18px 16px 40px',
+        background: '#060914',
+        color: '#f4f6ff',
+        fontSize: 15,
+        lineHeight: 1.9,
+        whiteSpace: 'pre-wrap',
+        wordBreak: 'break-word',
+      }}
+    >
+      {fallbackText}
     </div>
   );
 }
@@ -1044,11 +1678,12 @@ export default function Home() {
     if (navigator.storage && navigator.storage.persist) {
       navigator.storage.persist().catch(() => {});
     }
-    if (!window.pdfjsLib) {
-      const s = document.createElement('script');
-      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-      document.head.appendChild(s);
-    }
+
+    // تحميل مسبق لمكتبات العرض عشان تتخزن في الكاش وتشتغل أوفلاين
+    loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js').catch(() => {});
+    loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js').catch(() => {});
+    loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js').catch(() => {});
+    loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js').catch(() => {});
 
     let parsedSub = null;
     try {
@@ -1156,15 +1791,16 @@ export default function Home() {
 
       if (data.error || !data.base64) throw new Error(data.error || 'فشل سحب الملف');
 
+      const resolvedMime = data.mimeType || guessMime(fileItem.name);
       const byteChars = atob(data.base64);
       const byteNumbers = new Array(byteChars.length);
       for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
-      const blob = new Blob([new Uint8Array(byteNumbers)], { type: data.mimeType || 'application/pdf' });
+      const blob = new Blob([new Uint8Array(byteNumbers)], { type: resolvedMime });
 
       await dbPut('files', {
         id: fileItem.id,
         name: fileItem.name,
-        mimeType: data.mimeType || 'application/pdf',
+        mimeType: resolvedMime,
         blob,
         size: blob.size,
         folderId: targetFolderId,
@@ -1358,10 +1994,10 @@ export default function Home() {
     showToast('تم حذف المجلد ومحتوياته');
   };
 
-  // ===== دوال قسم الذكاء الاصطناعي =====
-  const allDrivePdfs = useMemo(() => flattenPdfFiles(tree), [tree]);
-  const allOfflinePdfs = useMemo(
-    () => savedFiles.filter((f) => f.name?.toLowerCase().endsWith('.pdf') || f.mimeType === 'application/pdf'),
+  // ===== دوال قسم الذكاء الاصطناعي (PDF / PPTX / DOCX / XLSX / TXT) =====
+  const allDriveAiFiles = useMemo(() => flattenAiFiles(tree), [tree]);
+  const allOfflineAiFiles = useMemo(
+    () => savedFiles.filter((f) => isAiSupportedFile(f.name, f.mimeType)),
     [savedFiles]
   );
 
@@ -1370,6 +2006,12 @@ export default function Home() {
       showToast('المساعد الذكي متاح للمشتركين فقط', 'warn');
       return;
     }
+    const lower = (item.name || '').toLowerCase();
+    if (/\.(ppt|doc|xls)$/.test(lower)) {
+      showToast('صيغة الأوفيس القديمة (.doc/.ppt/.xls) غير مدعومة — استخدم الصيغ الحديثة (.docx/.pptx/.xlsx) أو PDF', 'warn');
+      return;
+    }
+
     setActiveTab('ai');
     setAiSelectedLecture(item);
     setAiExtractedText('');
@@ -1380,15 +2022,15 @@ export default function Home() {
 
     try {
       const localMatch = item.blob ? item : savedFiles.find((f) => f.id === item.id);
-      let pdfBlob = localMatch?.blob || null;
+      let fileBlob = localMatch?.blob || null;
 
-      if (!pdfBlob && item.download_url) {
+      if (!fileBlob && item.download_url) {
         const res = await fetch(item.download_url);
         if (!res.ok) throw new Error('تعذر سحب ملف المحاضرة من المكتبة');
-        pdfBlob = await res.blob();
+        fileBlob = await res.blob();
       }
 
-      if (!pdfBlob) {
+      if (!fileBlob) {
         if (!item.id || scriptUrls.length === 0) {
           throw new Error('تأكد من الاتصال بالإنترنت لقراءة المحاضرة');
         }
@@ -1400,19 +2042,21 @@ export default function Home() {
         const byteChars = atob(data.base64);
         const byteNumbers = new Array(byteChars.length);
         for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
-        pdfBlob = new Blob([new Uint8Array(byteNumbers)], { type: 'application/pdf' });
+        fileBlob = new Blob([new Uint8Array(byteNumbers)], {
+          type: data.mimeType || guessMime(item.name),
+        });
       }
 
-      const text = await extractTextFromPdfBlob(pdfBlob);
-      if (!text || text.length < 25) {
-        showToast('الملف عبارة عن صور سكان فقط وليس نصاً قابلاً للقراءة', 'warn');
+      const text = await extractTextFromFileBlob(fileBlob, item.name, item.mimeType || fileBlob.type);
+      if (!text || text.length < 15) {
+        showToast('الملف لا يحتوي على نص قابل للقراءة (قد يكون صوراً سكان فقط أو فارغاً)', 'warn');
         setAiExtractedText('');
       } else {
         setAiExtractedText(text);
-        showToast('المحاضرة جاهزة للمساعد الذكي!', 'success');
+        showToast('تم استخراج محتوى الملف وهو جاهز للمساعد الذكي!', 'success');
       }
     } catch (err) {
-      showToast(err.message || 'تعذر قراءة محتوى المحاضرة', 'warn');
+      showToast(err.message || 'تعذر قراءة محتوى الملف', 'warn');
     } finally {
       setAiExtracting(false);
     }
@@ -1441,7 +2085,7 @@ export default function Home() {
       return;
     }
     if (!aiSelectedLecture || !aiExtractedText) {
-      showToast('اختر محاضرة PDF قابلة للقراءة أولاً', 'warn');
+      showToast('اختر ملفاً قابلاً للقراءة أولاً', 'warn');
       return;
     }
     if (aiGenerating) return;
@@ -1505,7 +2149,7 @@ export default function Home() {
         aiResultAction === 'custom' && aiCustomQuestion.trim()
           ? aiCustomQuestion.trim().slice(0, 40)
           : label;
-      const title = `${lectureName.replace(/\.pdf$/i, '')} — ${shortQ}`;
+      const title = `${lectureName.replace(/\.(pdf|pptx?|docx?|xlsx?|txt)$/i, '')} — ${shortQ}`;
 
       const headerLines = [
         'دفتري | المنصة الدراسية',
@@ -1524,7 +2168,7 @@ export default function Home() {
         type: 'text/plain;charset=utf-8',
       });
 
-      const baseName = `${sanitizeFileName(lectureName.replace(/\.pdf$/i, ''))}_${aiResultAction}`;
+      const baseName = `${sanitizeFileName(lectureName)}_${aiResultAction}`;
       let fileName = `${baseName}.txt`;
       let n = 2;
       while (savedFiles.some((f) => f.folderId === 'root' && f.name === fileName)) {
@@ -1557,16 +2201,16 @@ export default function Home() {
 
   const handleOpenExternalAi = async (target) => {
     const qPart = aiCustomQuestion.trim()
-      ? `\n\nسؤالي عن المحاضرة:\n${aiCustomQuestion.trim()}`
-      : '\n\nاشرحلي المحاضرة دي ولخّص أهم نقاطها وجاوب على أسئلتي:';
-    const payload = `عنوان المحاضرة: ${aiSelectedLecture?.name || ''}${qPart}\n\nمحتوى المحاضرة:\n${(
+      ? `\n\nسؤالي عن الملف:\n${aiCustomQuestion.trim()}`
+      : '\n\nاشرحلي المحتوى ده ولخّص أهم نقاطه وجاوب على أسئلتي:';
+    const payload = `اسم الملف: ${aiSelectedLecture?.name || ''}${qPart}\n\nمحتوى الملف:\n${(
       aiExtractedText || ''
     ).slice(0, 24000)}`;
 
     try {
       await navigator.clipboard.writeText(payload);
       showToast(
-        `تم نسخ المحاضرة! اعمل لصق (Paste) داخل ${target === 'chatgpt' ? 'ChatGPT' : 'Gemini'}`,
+        `تم نسخ المحتوى! اعمل لصق (Paste) داخل ${target === 'chatgpt' ? 'ChatGPT' : 'Gemini'}`,
         'success'
       );
     } catch (e) {
@@ -1741,6 +2385,7 @@ export default function Home() {
   const lowerName = activeFile?.name?.toLowerCase() || '';
   const mime = activeFile?.mimeType || '';
   const isLocalPdf = activeFile?.isLocal && (lowerName.endsWith('.pdf') || mime === 'application/pdf');
+  const isLocalOffice = activeFile?.isLocal && isOfficeFile(lowerName, mime);
   const isLocalText =
     activeFile?.isLocal && (lowerName.endsWith('.txt') || mime.startsWith('text/plain'));
   const isLocalAudio =
@@ -1750,7 +2395,7 @@ export default function Home() {
   const isLocalVideo =
     activeFile?.isLocal && (lowerName.match(/\.(mp4|mkv|webm)$/) || mime.startsWith('video/'));
 
-  const aiCandidates = (aiSourceTab === 'drive' ? allDrivePdfs : allOfflinePdfs).filter((f) =>
+  const aiCandidates = (aiSourceTab === 'drive' ? allDriveAiFiles : allOfflineAiFiles).filter((f) =>
     f.name.toLowerCase().includes(aiSearch.toLowerCase())
   );
 
@@ -1828,6 +2473,38 @@ export default function Home() {
         }
         button {
           font-family: inherit;
+        }
+
+        .docx-paper h1,
+        .docx-paper h2,
+        .docx-paper h3 {
+          margin: 14px 0 8px;
+          color: #1e1b4b;
+        }
+        .docx-paper p {
+          margin-bottom: 10px;
+        }
+        .docx-paper ul,
+        .docx-paper ol {
+          padding-inline-start: 22px;
+          margin-bottom: 10px;
+        }
+        .docx-paper table {
+          width: 100%;
+          border-collapse: collapse;
+          margin: 12px 0;
+          font-size: 13.5px;
+        }
+        .docx-paper td,
+        .docx-paper th {
+          border: 1px solid #cbd5e1;
+          padding: 7px 10px;
+        }
+        .docx-paper img {
+          max-width: 100%;
+          height: auto;
+          border-radius: 8px;
+          margin: 8px 0;
         }
 
         .app {
@@ -2733,7 +3410,7 @@ export default function Home() {
                 )}
               </div>
 
-              {isSubscribed && (!activeFile.isLocal || activeFile.isGithub) && (
+              {isSubscribed && (!activeFile.isLocal || activeFile.isGithub) ? (
                 <button
                   className="pill-btn"
                   onClick={() =>
@@ -2750,11 +3427,28 @@ export default function Home() {
                 >
                   {savedIdsSet.has(activeFile.id) ? 'محفوظ ✓' : 'حفظ أوفلاين 📥'}
                 </button>
-              )}
+              ) : activeFile.isLocal && isLocalOffice && activeFile.blob ? (
+                <button
+                  className="pill-btn"
+                  onClick={() => {
+                    triggerDeviceDownload(activeFile.blob, activeFile.name);
+                    showToast('تم تنزيل الملف على هاتفك 📲', 'success');
+                  }}
+                  style={{
+                    background: 'rgba(167, 139, 250, 0.2)',
+                    color: '#c4b5fd',
+                    border: '1px solid rgba(167, 139, 250, 0.35)',
+                  }}
+                >
+                  حفظ على الهاتف 📲
+                </button>
+              ) : null}
             </div>
 
             {isLocalPdf && activeFile.blob ? (
               <OfflinePdfCanvasViewer blob={activeFile.blob} />
+            ) : isLocalOffice && activeFile.blob ? (
+              <OfflineOfficeViewer blob={activeFile.blob} fileName={activeFile.name} />
             ) : isLocalText && activeFile.blob ? (
               <OfflineTextViewer blob={activeFile.blob} />
             ) : isLocalAudio ? (
@@ -2961,7 +3655,7 @@ export default function Home() {
                     const meta = getFileIcon(item.name);
                     const isSaved = savedIdsSet.has(item.id);
                     const isBusy = downloadingIds[item.id];
-                    const isPdf = item.name?.toLowerCase().endsWith('.pdf');
+                    const canAi = isAiSupportedFile(item.name, item.mimeType);
 
                     return (
                       <div key={idx} className={`item animate-item ${isSaved ? 'saved' : ''}`}>
@@ -2976,7 +3670,7 @@ export default function Home() {
                         </div>
 
                         <div className="item-actions">
-                          {isPdf && (
+                          {canAi && (
                             <button
                               className="pill-btn soft"
                               onClick={(e) => {
@@ -3082,7 +3776,7 @@ export default function Home() {
                       ref={fileInputRef}
                       type="file"
                       multiple
-                      accept=".pdf,.txt,application/pdf,text/plain,audio/*,image/*,video/*"
+                      accept=".pdf,.txt,.pptx,.ppt,.docx,.doc,.xlsx,.xls,application/pdf,text/plain,audio/*,image/*,video/*"
                       onChange={handleUploadFiles}
                       style={{ display: 'none' }}
                     />
@@ -3120,7 +3814,7 @@ export default function Home() {
                   <p style={{ fontSize: 13, lineHeight: 1.7 }}>
                     {isSubscribed ? (
                       <>
-                        اضغط <strong>"رفع ملف من جهازك"</strong> لإضافة PDF من موبايلك هنا،
+                        اضغط <strong>"رفع ملف من جهازك"</strong> لإضافة PDF أو ملفات أوفيس من موبايلك هنا،
                         <br />
                         أو نزّل أي محاضرة من قسم المواد وهتتحفظ تفتحها من غير نت!
                       </>
@@ -3160,8 +3854,7 @@ export default function Home() {
                       ? { icon: AI_KIND_TAGS[fileObj.kind].icon, color: AI_KIND_TAGS[fileObj.kind].color }
                       : getFileIcon(fileObj.name);
                     const sizeMB = fileObj.size ? (fileObj.size / (1024 * 1024)).toFixed(1) + ' MB' : '';
-                    const isPdf =
-                      fileObj.name?.toLowerCase().endsWith('.pdf') || fileObj.mimeType === 'application/pdf';
+                    const canAi = isAiSupportedFile(fileObj.name, fileObj.mimeType);
                     return (
                       <div key={fileObj.id} className="item item-col animate-item">
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
@@ -3197,7 +3890,7 @@ export default function Home() {
                           </div>
 
                           <div className="item-actions">
-                            {isSubscribed && isPdf && (
+                            {isSubscribed && canAi && (
                               <button
                                 className="pill-btn soft"
                                 onClick={() => handleSelectLectureForAi(fileObj)}
@@ -3516,7 +4209,7 @@ export default function Home() {
                 <div className="hero-top">
                   <div>
                     <span className="eyebrow">🤖 مساعد المذاكرة الذكي</span>
-                    <h2>{aiSelectedLecture ? aiSelectedLecture.name : 'اختر محاضرة PDF للبدء'}</h2>
+                    <h2>{aiSelectedLecture ? aiSelectedLecture.name : 'اختر محاضرة أو ملف للبدء'}</h2>
                   </div>
                   {aiSelectedLecture && (
                     <button
@@ -3528,24 +4221,24 @@ export default function Home() {
                         setAiResultAction('');
                       }}
                     >
-                      تغيير المحاضرة ↩
+                      تغيير الملف ↩
                     </button>
                   )}
                 </div>
 
                 {!aiSelectedLecture ? (
                   <p style={{ fontSize: 12.5, color: 'var(--sub)', lineHeight: 1.7 }}>
-                    اختر أي محاضرة PDF من <strong>مواد الدرايف</strong> أو من <strong>قسم التنزيلات</strong> لعمل
-                    ملخص أو شرح أو كويز أو امتحان متوقع عليها فوراً.
+                    اختر أي ملف <strong>PDF أو PowerPoint (pptx) أو Word (docx) أو Excel (xlsx)</strong> من{' '}
+                    <strong>مواد الدرايف</strong> أو <strong>قسم التنزيلات</strong> لعمل ملخص أو شرح أو كويز عليه فوراً.
                   </p>
                 ) : aiExtracting ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, fontWeight: 700 }}>
                     <span className="spin-icon">⏳</span>
-                    <span>جاري استخراج نص المحاضرة من الـ PDF...</span>
+                    <span>جاري استخراج النص من الملف...</span>
                   </div>
                 ) : aiExtractedText ? (
                   <span className="badge" style={{ background: 'var(--ok-soft)', color: 'var(--ok)' }}>
-                    ✅ تم قراءة {aiExtractedText.length.toLocaleString('ar-EG')} حرف من المحاضرة
+                    ✅ تم قراءة {aiExtractedText.length.toLocaleString('ar-EG')} حرف من الملف
                   </span>
                 ) : (
                   <span className="badge" style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}>
@@ -3561,13 +4254,13 @@ export default function Home() {
                       className={`chip ${aiSourceTab === 'drive' ? 'active' : ''}`}
                       onClick={() => setAiSourceTab('drive')}
                     >
-                      ☁️ محاضرات الدرايف ({allDrivePdfs.length})
+                      ☁️ ملفات الدرايف ({allDriveAiFiles.length})
                     </button>
                     <button
                       className={`chip ${aiSourceTab === 'downloads' ? 'active' : ''}`}
                       onClick={() => setAiSourceTab('downloads')}
                     >
-                      📥 قسم التنزيلات ({allOfflinePdfs.length})
+                      📥 قسم التنزيلات ({allOfflineAiFiles.length})
                     </button>
                   </div>
 
@@ -3576,41 +4269,44 @@ export default function Home() {
                     className="search"
                     value={aiSearch}
                     onChange={(e) => setAiSearch(e.target.value)}
-                    placeholder="🔍 ابحث باسم المحاضرة..."
+                    placeholder="🔍 ابحث باسم المحاضرة أو الملف..."
                   />
 
                   {aiCandidates.length === 0 ? (
                     <div className="card empty">
                       <div className="big">📕</div>
-                      <p className="t">لا توجد ملفات PDF متاحة هنا</p>
+                      <p className="t">لا توجد ملفات مدعومة متاحة هنا</p>
                       <p style={{ fontSize: 12.5 }}>
                         {aiSourceTab === 'downloads'
-                          ? 'نزّل أو ارفع ملف PDF في قسم التنزيلات ليظهر هنا'
-                          : 'تأكد من اتصال الإنترنت لتحميل قائمة محاضرات الدرايف'}
+                          ? 'نزّل أو ارفع ملف PDF أو PowerPoint أو Word أو Excel في قسم التنزيلات ليظهر هنا'
+                          : 'تأكد من اتصال الإنترنت لتحميل قائمة ملفات الدرايف'}
                       </p>
                     </div>
                   ) : (
                     <div className="list">
-                      {aiCandidates.map((item, idx) => (
-                        <div
-                          key={item.id || idx}
-                          className="item animate-item"
-                          onClick={() => handleSelectLectureForAi(item)}
-                        >
-                          <div className="item-main">
-                            <div className="icon-box" style={{ background: 'rgba(251, 113, 133, 0.15)' }}>
-                              📕
-                            </div>
-                            <div style={{ minWidth: 0 }}>
-                              <div className="item-title">{item.name}</div>
-                              <div className="item-sub">
-                                {item.folderPath || (item.uploaded ? 'مرفوع من جهازك' : 'محفوظ أوفلاين')}
+                      {aiCandidates.map((item, idx) => {
+                        const meta = getFileIcon(item.name);
+                        return (
+                          <div
+                            key={item.id || idx}
+                            className="item animate-item"
+                            onClick={() => handleSelectLectureForAi(item)}
+                          >
+                            <div className="item-main">
+                              <div className="icon-box" style={{ background: `${meta.color}22` }}>
+                                {meta.icon}
+                              </div>
+                              <div style={{ minWidth: 0 }}>
+                                <div className="item-title">{item.name}</div>
+                                <div className="item-sub">
+                                  {item.folderPath || (item.uploaded ? 'مرفوع من جهازك' : 'محفوظ أوفلاين')}
+                                </div>
                               </div>
                             </div>
+                            <span className="pill-btn soft">اختيار 🤖</span>
                           </div>
-                          <span className="pill-btn soft">اختيار 🤖</span>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </>
@@ -3618,7 +4314,7 @@ export default function Home() {
                 <>
                   <div className="card ai-box">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span className="eyebrow">⚡ أوامر جاهزة للمحاضرة</span>
+                      <span className="eyebrow">⚡ أوامر جاهزة للملف</span>
                       <span style={{ fontSize: 11, color: 'var(--sub)', fontWeight: 700 }}>
                         تُحفظ للدفعة تلقائياً
                       </span>
@@ -3654,7 +4350,7 @@ export default function Home() {
                         flexWrap: 'wrap',
                       }}
                     >
-                      <span className="eyebrow">💬 اسأل سؤالاً مخصصاً في المحاضرة</span>
+                      <span className="eyebrow">💬 اسأل سؤالاً مخصصاً في الملف</span>
                       <span
                         className="badge"
                         style={{
@@ -3670,7 +4366,7 @@ export default function Home() {
                       className="ai-textarea"
                       value={aiCustomQuestion}
                       onChange={(e) => setAiCustomQuestion(e.target.value)}
-                      placeholder="اكتب سؤالك هنا (مثلاً: اشرحلي الجزئية بتاعة كذا أو قارن بين كذا وكذا)..."
+                      placeholder="اكتب سؤالك هنا (مثلاً: اشرحلي الجزئية بتاعة كذا أو لخصلي الجدول ده)..."
                       disabled={aiExtracting || aiGenerating || !aiExtractedText}
                     />
 
@@ -3703,7 +4399,7 @@ export default function Home() {
                   <div className="card ai-box">
                     <span className="eyebrow">🚀 متابعة بلا حدود خارج التطبيق</span>
                     <p style={{ fontSize: 12, color: 'var(--sub)', marginTop: 4 }}>
-                      ينسخ نص المحاضرة وسؤالك تلقائياً ويفتحلك الموقع مباشرة:
+                      ينسخ نص الملف وسؤالك تلقائياً ويفتحلك الموقع مباشرة:
                     </p>
                     <div className="ext-ai-grid">
                       <button
@@ -3726,7 +4422,7 @@ export default function Home() {
                   {aiGenerating && (
                     <div className="card empty">
                       <div className="big spin-icon">🤖</div>
-                      <p className="t">المساعد الذكي يقرأ المحاضرة ويجهز الرد...</p>
+                      <p className="t">المساعد الذكي يقرأ الملف ويجهز الرد...</p>
                     </div>
                   )}
 
