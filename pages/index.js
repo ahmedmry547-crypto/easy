@@ -560,6 +560,12 @@ export default function Home() {
   const [librarySearch, setLibrarySearch] = useState('');
   const [libraryError, setLibraryError] = useState('');
 
+  // حالات قسم الفيديوهات (GitHub links.json)
+  const [videosStack, setVideosStack] = useState([{ name: 'الفيديوهات', path: 'pdfs', items: [] }]);
+  const [videosLoading, setVideosLoading] = useState(false);
+  const [videosSearch, setVideosSearch] = useState('');
+  const [videosError, setVideosError] = useState('');
+
   // حالات قسم الذكاء الاصطناعي
   const [aiSourceTab, setAiSourceTab] = useState('drive');
   const [aiSelectedLecture, setAiSelectedLecture] = useState(null);
@@ -884,6 +890,118 @@ export default function Home() {
     }
   };
 
+  // ===== دوال قسم الفيديوهات (GitHub links.json) =====
+  const fetchGithubVideosPath = async (path = 'pdfs', forceRefresh = false) => {
+    const cacheKey = `daftary_gh_vid_${path}`;
+    if (!forceRefresh) {
+      try {
+        const raw = localStorage.getItem(cacheKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (
+            Date.now() - parsed.ts < LIBRARY_CACHE_TTL &&
+            Array.isArray(parsed.items) &&
+            parsed.items.length > 0
+          ) {
+            return parsed.items;
+          }
+        }
+      } catch (e) {}
+    }
+
+    const subPath =
+      path === 'pdfs'
+        ? ''
+        : `/${path
+            .replace(/^pdfs\/?/, '')
+            .split('/')
+            .map(encodeURIComponent)
+            .join('/')}`;
+    const res = await fetch(`${GITHUB_LIBRARY_API}${subPath}`);
+    if (!res.ok) {
+      if (res.status === 403) {
+        throw new Error('تم الوصول للحد المؤقت لطلبات GitHub — جرب بعد قليل');
+      }
+      throw new Error('تعذر تحميل الفيديوهات من GitHub');
+    }
+
+    const rawList = await res.json();
+    if (!Array.isArray(rawList)) return [];
+
+    // لو الفولدر ده جواه ملف links.json اقرأه وحوّله لقائمة فيديوهات
+    const linksEntry = rawList.find(
+      (entry) => entry.type === 'file' && entry.name.toLowerCase() === 'links.json'
+    );
+
+    let videoItems = [];
+    if (linksEntry && linksEntry.download_url) {
+      const jsonRes = await fetch(`${linksEntry.download_url}?t=${Date.now()}`);
+      if (jsonRes.ok) {
+        const linksData = await jsonRes.json();
+        if (Array.isArray(linksData)) {
+          videoItems = linksData.map((v, idx) => ({
+            id: `vid_${linksEntry.sha}_${idx}`,
+            name: v.name || 'فيديو شرح',
+            url: v.url || '',
+            subtitle: v.subtitle || 'قائمة تشغيل يوتيوب',
+            type: 'video',
+          }));
+        }
+      }
+    }
+
+    // قراءة الفولدرات (في الرئيسية يجيب فولدرات الفيديوهات بس، وجواها يجيب أي ترم أو مادة تلقائياً)
+    const folderItems = rawList
+      .filter((entry) => {
+        if (entry.name.startsWith('.') || entry.type !== 'dir') return false;
+        if (path === 'pdfs') return entry.name.includes('فيديوهات');
+        return true;
+      })
+      .map((entry) => ({
+        id: 'gh_vid_' + entry.sha,
+        sha: entry.sha,
+        name: entry.name,
+        path: entry.path,
+        type: 'folder',
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+
+    const items = [...folderItems, ...videoItems];
+
+    if (items.length > 0) {
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), items }));
+      } catch (e) {}
+    }
+
+    return items;
+  };
+
+  const loadVideosFolder = async (folderObj, forceRefresh = false, pushToStack = false) => {
+    const targetPath = folderObj?.path || 'pdfs';
+    const targetName = folderObj?.name || 'الفيديوهات';
+    setVideosLoading(true);
+    setVideosError('');
+    try {
+      const items = await fetchGithubVideosPath(targetPath, forceRefresh);
+      if (pushToStack) {
+        setVideosStack((prev) => [...prev, { name: targetName, path: targetPath, items }]);
+      } else {
+        setVideosStack((prev) => {
+          const next = [...prev];
+          next[next.length - 1] = { name: targetName, path: targetPath, items };
+          return next;
+        });
+      }
+      if (forceRefresh) showToast('تم تحديث الفيديوهات بنجاح!', 'success');
+    } catch (err) {
+      setVideosError(err.message || 'تعذر تحميل الفيديوهات');
+      if (forceRefresh) showToast(err.message || 'تعذر تحديث الفيديوهات حالياً', 'warn');
+    } finally {
+      setVideosLoading(false);
+    }
+  };
+
   const fetchDriveLive = async (manual = false) => {
     if (manual) setSyncing(true);
     try {
@@ -949,7 +1067,7 @@ export default function Home() {
       const savedTab = localStorage.getItem('daftary_active_tab');
       if (!activeNow) {
         setActiveTab('downloads');
-      } else if (savedTab && ['drive', 'downloads', 'library', 'ai'].includes(savedTab)) {
+      } else if (savedTab && ['drive', 'downloads', 'library', 'videos', 'ai'].includes(savedTab)) {
         setActiveTab(savedTab);
       }
 
@@ -968,6 +1086,7 @@ export default function Home() {
     const activeNow = Boolean(parsedSub?.code && parsedSub?.expiresAt && Date.now() < Number(parsedSub.expiresAt));
     if (activeNow) {
       loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, false, false);
+      loadVideosFolder({ name: 'الفيديوهات', path: 'pdfs' }, false, false);
     }
 
     const cached = localStorage.getItem('daftary_tree_cache');
@@ -1494,6 +1613,18 @@ export default function Home() {
     setLibrarySearch('');
   };
 
+  const currentVideos = videosStack[videosStack.length - 1] || { name: 'الفيديوهات', path: 'pdfs', items: [] };
+  const filteredVideosItems = useMemo(() => {
+    return (currentVideos.items || []).filter((item) =>
+      item.name.toLowerCase().includes(videosSearch.toLowerCase())
+    );
+  }, [currentVideos, videosSearch]);
+
+  const navigateVideosTo = (index) => {
+    setVideosStack(videosStack.slice(0, index + 1));
+    setVideosSearch('');
+  };
+
   const currentFolderObj = savedFolders.find((f) => f.id === currentOfflineFolder);
   const visibleOfflineFolders = useMemo(
     () => (isSubscribed ? savedFolders.filter((f) => f.parentId === currentOfflineFolder) : []),
@@ -1532,6 +1663,7 @@ export default function Home() {
     savedFolders,
     stackLen: stack.length,
     libraryStackLen: libraryStack.length,
+    videosStackLen: videosStack.length,
     closeViewer,
   };
 
@@ -1541,6 +1673,8 @@ export default function Home() {
       ? 1 + offlinePath.length
       : activeTab === 'library'
       ? 1 + (libraryStack.length - 1)
+      : activeTab === 'videos'
+      ? 1 + (videosStack.length - 1)
       : activeTab === 'ai'
       ? 1
       : 0) +
@@ -1575,6 +1709,13 @@ export default function Home() {
         if (s.libraryStackLen > 1) {
           setLibraryStack((prev) => prev.slice(0, -1));
           setLibrarySearch('');
+        } else {
+          setActiveTab(isSubscribed ? 'drive' : 'downloads');
+        }
+      } else if (s.activeTab === 'videos') {
+        if (s.videosStackLen > 1) {
+          setVideosStack((prev) => prev.slice(0, -1));
+          setVideosSearch('');
         } else {
           setActiveTab(isSubscribed ? 'drive' : 'downloads');
         }
@@ -2293,7 +2434,7 @@ export default function Home() {
           width: min(560px, calc(100vw - 20px));
           z-index: 40;
           display: grid;
-          grid-template-columns: repeat(4, 1fr);
+          grid-template-columns: repeat(5, 1fr);
           gap: 4px;
           padding: 6px;
           border-radius: 24px;
@@ -3228,6 +3369,128 @@ export default function Home() {
                 </div>
               )}
             </div>
+          ) : activeTab === 'videos' ? (
+            <div className="animate-item">
+              <div className="card hero">
+                <div className="hero-top">
+                  <div>
+                    <span className="eyebrow">🎬 شروحات وكورسات يوتيوب</span>
+                    <h2>{currentVideos.name}</h2>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      className="pill-btn soft"
+                      onClick={() => loadVideosFolder(currentVideos, true, false)}
+                      disabled={videosLoading}
+                    >
+                      {videosLoading ? 'جاري التحديث...' : 'تحديث 🔄'}
+                    </button>
+                    {videosStack.length > 1 && (
+                      <button className="pill-btn" onClick={() => navigateVideosTo(videosStack.length - 2)}>
+                        رجوع ↩
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="crumbs">
+                  {videosStack.map((step, i) => (
+                    <span key={i} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <button
+                        className={`crumb ${i === videosStack.length - 1 ? 'active' : ''}`}
+                        onClick={() => navigateVideosTo(i)}
+                      >
+                        {step.name}
+                      </button>
+                      {i < videosStack.length - 1 && <span style={{ color: 'var(--sub)' }}>/</span>}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <input
+                type="text"
+                className="search"
+                value={videosSearch}
+                onChange={(e) => setVideosSearch(e.target.value)}
+                placeholder={`🔍 ابحث داخل ${currentVideos.name}...`}
+              />
+
+              {videosLoading ? (
+                <div className="empty">
+                  <div className="big spin-icon">⏳</div>
+                  <p style={{ fontWeight: 700 }}>جاري تحميل الفيديوهات...</p>
+                </div>
+              ) : filteredVideosItems.length === 0 ? (
+                <div className="card empty">
+                  <div className="big">🎬</div>
+                  <p className="t">لا توجد فيديوهات أو مجلدات هنا حالياً</p>
+                  <p style={{ fontSize: 12.5, lineHeight: 1.7 }}>
+                    {videosError || 'أي مادة أو ترم يُضاف مستقبلاً سيظهر هنا تلقائياً.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="list">
+                  {filteredVideosItems.map((item) => {
+                    if (item.type === 'folder') {
+                      return (
+                        <div key={item.id} className="item animate-item">
+                          <div
+                            className="item-main"
+                            onClick={() => {
+                              setVideosSearch('');
+                              loadVideosFolder(item, false, true);
+                            }}
+                          >
+                            <div className="icon-box" style={{ background: 'var(--accent-soft)' }}>
+                              📁
+                            </div>
+                            <div style={{ minWidth: 0 }}>
+                              <div className="item-title">{item.name}</div>
+                              <div className="item-sub">مجلد فيديوهات • اضغط للفتح</div>
+                            </div>
+                          </div>
+                          <button
+                            className="pill-btn soft"
+                            onClick={() => {
+                              setVideosSearch('');
+                              loadVideosFolder(item, false, true);
+                            }}
+                          >
+                            فتح 📂
+                          </button>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div key={item.id} className="item animate-item">
+                        <div
+                          className="item-main"
+                          onClick={() => item.url && window.open(item.url, '_blank', 'noopener,noreferrer')}
+                        >
+                          <div className="icon-box" style={{ background: 'rgba(239, 68, 68, 0.16)' }}>
+                            ▶️
+                          </div>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="item-title">{item.name}</div>
+                            <div className="item-sub">{item.subtitle}</div>
+                          </div>
+                        </div>
+
+                        <button
+                          className="pill-btn soft"
+                          onClick={() => item.url && window.open(item.url, '_blank', 'noopener,noreferrer')}
+                        >
+                          مشاهدة 🎬
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           ) : (
             <div className="animate-item">
               <div className="card hero">
@@ -3524,6 +3787,18 @@ export default function Home() {
           >
             <span>📚</span>
             <span>المكتبة</span>
+          </button>
+          <button
+            className={`nav-btn ${activeTab === 'videos' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('videos');
+              if (isSubscribed && videosStack[0]?.items?.length === 0) {
+                loadVideosFolder({ name: 'الفيديوهات', path: 'pdfs' }, false, false);
+              }
+            }}
+          >
+            <span>🎬</span>
+            <span>فيديوهات</span>
           </button>
           <button
             className={`nav-btn ${activeTab === 'ai' ? 'active' : ''}`}
