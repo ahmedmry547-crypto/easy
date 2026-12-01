@@ -526,6 +526,7 @@ export default function Home() {
   const [libraryStack, setLibraryStack] = useState([{ name: 'المكتبة', path: 'pdfs', items: [] }]);
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [librarySearch, setLibrarySearch] = useState('');
+  const [libraryError, setLibraryError] = useState('');
 
   // حالات قسم الذكاء الاصطناعي
   const [aiSourceTab, setAiSourceTab] = useState('drive');
@@ -566,18 +567,31 @@ export default function Home() {
         const raw = localStorage.getItem(cacheKey);
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (Date.now() - parsed.ts < LIBRARY_CACHE_TTL && Array.isArray(parsed.items)) {
+          if (
+            Date.now() - parsed.ts < LIBRARY_CACHE_TTL &&
+            Array.isArray(parsed.items) &&
+            parsed.items.length > 0
+          ) {
             return parsed.items;
           }
         }
       } catch (e) {}
     }
 
-    const subPath = path === 'pdfs' ? '' : `/${path.replace(/^pdfs\/?/, '').split('/').map(encodeURIComponent).join('/')}`;
-    const res = await fetch(`${GITHUB_LIBRARY_API}${subPath}`);
+    const subPath =
+      path === 'pdfs'
+        ? ''
+        : `/${path
+            .replace(/^pdfs\/?/, '')
+            .split('/')
+            .map(encodeURIComponent)
+            .join('/')}`;
+    const res = await fetch(`${GITHUB_LIBRARY_API}${subPath}?t=${Date.now()}`);
     if (!res.ok) {
-      if (res.status === 404) return [];
-      throw new Error('تعذر تحميل محتويات المكتبة');
+      if (res.status === 404) {
+        throw new Error('مجلد pdfs غير ظاهر (تأكد أن المستودع Public على GitHub وأن الملفات محفوظة بـ Commit)');
+      }
+      throw new Error('تعذر تحميل محتويات المكتبة من GitHub');
     }
     const rawList = await res.json();
     if (!Array.isArray(rawList)) return [];
@@ -602,9 +616,11 @@ export default function Home() {
         return a.type === 'folder' ? -1 : 1;
       });
 
-    try {
-      localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), items }));
-    } catch (e) {}
+    if (items.length > 0) {
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), items }));
+      } catch (e) {}
+    }
 
     return items;
   };
@@ -613,6 +629,7 @@ export default function Home() {
     const targetPath = folderObj?.path || 'pdfs';
     const targetName = folderObj?.name || 'المكتبة';
     setLibraryLoading(true);
+    setLibraryError('');
     try {
       const items = await fetchGithubLibraryPath(targetPath, forceRefresh);
       if (pushToStack) {
@@ -626,6 +643,7 @@ export default function Home() {
       }
       if (forceRefresh) showToast('✅ تم تحديث المكتبة!', 'success');
     } catch (err) {
+      setLibraryError(err.message || 'تعذر تحميل محتويات المكتبة');
       try {
         const raw = localStorage.getItem(`daftary_gh_lib_${targetPath}`);
         if (raw) {
@@ -643,7 +661,7 @@ export default function Home() {
           }
         }
       } catch (e) {}
-      if (forceRefresh) showToast('⚠️ تعذر تحديث المكتبة حالياً', 'warn');
+      if (forceRefresh) showToast('⚠️ ' + (err.message || 'تعذر تحديث المكتبة حالياً'), 'warn');
     } finally {
       setLibraryLoading(false);
     }
@@ -777,6 +795,11 @@ export default function Home() {
       const savedTheme = localStorage.getItem('daftary_theme');
       if (savedTheme) setDark(savedTheme === 'dark');
 
+      const savedTab = localStorage.getItem('daftary_active_tab');
+      if (savedTab && ['drive', 'downloads', 'library', 'ai'].includes(savedTab)) {
+        setActiveTab(savedTab);
+      }
+
       const usageRaw = localStorage.getItem('daftary_ai_usage');
       if (usageRaw) {
         const parsed = JSON.parse(usageRaw);
@@ -785,7 +808,7 @@ export default function Home() {
     } catch (e) {}
 
     loadOfflineVault();
-    loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, false, false);
+    loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, true, false);
     const cached = localStorage.getItem('daftary_tree_cache');
     if (cached) {
       const parsed = JSON.parse(cached);
@@ -807,6 +830,12 @@ export default function Home() {
       localStorage.setItem('daftary_theme', dark ? 'dark' : 'light');
     } catch (e) {}
   }, [dark]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('daftary_active_tab', activeTab);
+    } catch (e) {}
+  }, [activeTab]);
 
   useEffect(() => {
     if (tree.length > 0) {
@@ -2678,8 +2707,12 @@ export default function Home() {
                 <div className="card empty">
                   <div className="big">📚</div>
                   <p className="t">لا توجد ملفات أو مجلدات هنا حالياً</p>
-                  <p style={{ fontSize: 12.5 }}>
-                    أي مجلد أو ملف PDF يُرفع داخل مجلد <strong>pdfs</strong> سيظهر هنا للجميع تلقائياً.
+                  <p style={{ fontSize: 12.5, lineHeight: 1.7 }}>
+                    {libraryError || (
+                      <>
+                        أي مجلد أو ملف PDF يُرفع داخل مجلد <strong>pdfs</strong> سيظهر هنا للجميع تلقائياً.
+                      </>
+                    )}
                   </p>
                 </div>
               ) : (
@@ -3055,7 +3088,7 @@ export default function Home() {
             onClick={() => {
               setActiveTab('library');
               if (libraryStack[0]?.items?.length === 0) {
-                loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, false, false);
+                loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, true, false);
               }
             }}
           >
