@@ -6,7 +6,7 @@ const DB_VERSION = 1;
 const AI_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbxCgKdG3KYUT0XJ_iSq44sR9n-mrwAljzhDa650EMXSalRcEXIjSmMgKHFaFqPGmT-XIg/exec';
 const DAILY_AI_LIMIT = 5;
-const GITHUB_LIBRARY_API = 'https://api.github.com/repos/ahmedmory547-crypto/easy/contents/pdfs';
+const GITHUB_LIBRARY_API = 'https://api.github.com/repos/ahmedmry547-crypto/easy/contents/pdfs';
 const LIBRARY_CACHE_TTL = 10 * 60 * 1000;
 
 function openDB() {
