@@ -96,9 +96,13 @@ async function dbDelete(storeName, id) {
   });
 }
 
+function compareNamesAr(aName = '', bName = '') {
+  return String(aName).localeCompare(String(bName), 'ar', { numeric: true, sensitivity: 'base' });
+}
+
 function sortTree(nodes) {
   nodes.sort((a, b) => {
-    if (a.type === b.type) return a.name.localeCompare(b.name, 'ar');
+    if (a.type === b.type) return compareNamesAr(a.name, b.name);
     return a.type === 'folder' ? -1 : 1;
   });
   nodes.forEach((n) => {
@@ -1393,7 +1397,7 @@ export default function Home() {
         size: entry.size || 0,
       }))
       .sort((a, b) => {
-        if (a.type === b.type) return a.name.localeCompare(b.name, 'ar');
+        if (a.type === b.type) return compareNamesAr(a.name, b.name);
         return a.type === 'folder' ? -1 : 1;
       });
 
@@ -1608,7 +1612,7 @@ export default function Home() {
         path: entry.path,
         type: 'folder',
       }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+      .sort((a, b) => compareNamesAr(a.name, b.name));
 
     const items = [...folderItems, ...videoItems];
 
@@ -1668,7 +1672,7 @@ export default function Home() {
       if (manual) showToast('تم تحديث أحدث المحاضرات من الدرايف!', 'success');
     } catch (e) {
       const cached = localStorage.getItem('daftary_tree_cache');
-      if (cached) setTree(JSON.parse(cached));
+      if (cached) setTree(sortTree(JSON.parse(cached)));
       setIsOfflineMode(true);
       setActiveTab('downloads');
       if (manual) showToast('لا يوجد إنترنت — تم فتح قسم التنزيلات', 'warn');
@@ -1681,6 +1685,18 @@ export default function Home() {
   useEffect(() => {
     const devId = getOrCreateDeviceId();
     setDeviceId(devId);
+
+    // تصفير أي مسارات فرعية عند الريستارت مع الإبقاء على التاب الحالي في صفحته الرئيسية
+    setActiveFile(null);
+    setCurrentOfflineFolder('root');
+    setAiSelectedLecture(null);
+    setAiExtractedText('');
+    setAiResponse('');
+    setAiResultAction('');
+    setSearch('');
+    setLibrarySearch('');
+    setVideosSearch('');
+    setAiSearch('');
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -1729,13 +1745,15 @@ export default function Home() {
 
     const activeNow = Boolean(parsedSub?.code && parsedSub?.expiresAt && Date.now() < Number(parsedSub.expiresAt));
     if (activeNow) {
+      setLibraryStack([{ name: 'المكتبة', path: 'pdfs', items: [] }]);
+      setVideosStack([{ name: 'الفيديوهات', path: 'pdfs', items: [] }]);
       loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, false, false);
       loadVideosFolder({ name: 'الفيديوهات', path: 'pdfs' }, false, false);
     }
 
     const cached = localStorage.getItem('daftary_tree_cache');
     if (cached) {
-      const parsed = JSON.parse(cached);
+      const parsed = sortTree(JSON.parse(cached));
       setTree(parsed);
       setStack([{ name: 'الرئيسية', children: parsed }]);
       setLoading(false);
@@ -1947,7 +1965,7 @@ export default function Home() {
       return;
     }
 
-    setActiveFile(item);
+    setActiveFile(localCopy ? { ...item, blob: localCopy.blob } : item);
   };
 
   const closeViewer = () => {
@@ -1955,6 +1973,59 @@ export default function Home() {
     if (offlineBlobUrl) {
       URL.revokeObjectURL(offlineBlobUrl);
       setOfflineBlobUrl(null);
+    }
+  };
+
+  const handleSaveActiveToDevice = async () => {
+    if (!activeFile) return;
+
+    const existingBlob =
+      activeFile.blob || savedFiles.find((f) => f.id === activeFile.id)?.blob || null;
+
+    if (existingBlob) {
+      triggerDeviceDownload(existingBlob, activeFile.name);
+      showToast('تم تنزيل الملف على هاتفك 📲', 'success');
+      return;
+    }
+
+    if (activeFile.download_url) {
+      try {
+        showToast(`جاري تنزيل "${activeFile.name}" على هاتفك...`);
+        const res = await fetch(activeFile.download_url);
+        if (!res.ok) throw new Error('فشل التحميل');
+        const blob = await res.blob();
+        triggerDeviceDownload(blob, activeFile.name);
+        showToast('تم تنزيل الملف على هاتفك 📲', 'success');
+      } catch (e) {
+        showToast('تعذر تنزيل الملف على الهاتف', 'warn');
+      }
+      return;
+    }
+
+    if (activeFile.id && scriptUrls.length > 0) {
+      try {
+        showToast(`جاري تجهيز "${activeFile.name}" للتنزيل على هاتفك...`);
+        const apiUrl = `${scriptUrls[0]}?fileId=${encodeURIComponent(activeFile.id)}`;
+        const res = await fetch(apiUrl, { redirect: 'follow' });
+        const data = await res.json();
+        if (data.error || !data.base64) throw new Error(data.error || 'فشل السحب');
+
+        const resolvedMime = data.mimeType || guessMime(activeFile.name);
+        const byteChars = atob(data.base64);
+        const byteNumbers = new Array(byteChars.length);
+        for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
+        const blob = new Blob([new Uint8Array(byteNumbers)], { type: resolvedMime });
+
+        triggerDeviceDownload(blob, activeFile.name);
+        showToast('تم تنزيل الملف على هاتفك 📲', 'success');
+      } catch (e) {
+        showToast('تعذر تنزيل الملف على الهاتف', 'warn');
+      }
+      return;
+    }
+
+    if (activeFile.downloadUrl) {
+      window.open(activeFile.downloadUrl, '_blank', 'noopener,noreferrer');
     }
   };
 
@@ -2019,7 +2090,10 @@ export default function Home() {
   // ===== دوال قسم الذكاء الاصطناعي (PDF / PPTX / DOCX / XLSX / TXT) =====
   const allDriveAiFiles = useMemo(() => flattenAiFiles(tree), [tree]);
   const allOfflineAiFiles = useMemo(
-    () => savedFiles.filter((f) => isAiSupportedFile(f.name, f.mimeType)),
+    () =>
+      savedFiles
+        .filter((f) => isAiSupportedFile(f.name, f.mimeType))
+        .sort((a, b) => compareNamesAr(a.title || a.name, b.title || b.name)),
     [savedFiles]
   );
 
@@ -2296,15 +2370,25 @@ export default function Home() {
 
   const currentFolderObj = savedFolders.find((f) => f.id === currentOfflineFolder);
   const visibleOfflineFolders = useMemo(
-    () => (isSubscribed ? savedFolders.filter((f) => f.parentId === currentOfflineFolder) : []),
+    () =>
+      isSubscribed
+        ? savedFolders
+            .filter((f) => f.parentId === currentOfflineFolder)
+            .sort((a, b) => compareNamesAr(a.name, b.name))
+        : [],
     [isSubscribed, savedFolders, currentOfflineFolder]
   );
   const visibleOfflineFiles = useMemo(() => {
-    if (isSubscribed) {
-      return savedFiles.filter((f) => f.folderId === currentOfflineFolder);
-    }
-    return savedFiles.filter((f) => isDownloadedLecturePdf(f));
+    const list = isSubscribed
+      ? savedFiles.filter((f) => f.folderId === currentOfflineFolder)
+      : savedFiles.filter((f) => isDownloadedLecturePdf(f));
+    return [...list].sort((a, b) => compareNamesAr(a.title || a.name, b.title || b.name));
   }, [isSubscribed, savedFiles, currentOfflineFolder]);
+
+  const sortedSavedFolders = useMemo(
+    () => [...savedFolders].sort((a, b) => compareNamesAr(a.name, b.name)),
+    [savedFolders]
+  );
 
   const offlinePath = useMemo(() => {
     if (!isSubscribed) return [];
@@ -3266,17 +3350,18 @@ export default function Home() {
           display: flex;
           justify-content: space-between;
           align-items: center;
-          gap: 10px;
+          gap: 8px;
         }
         .close-btn {
-          padding: 9px 16px;
+          padding: 9px 14px;
           border-radius: 999px;
           border: none;
           background: #ef4444;
           color: #fff;
           font-weight: 800;
-          font-size: 13px;
+          font-size: 12.5px;
           cursor: pointer;
+          white-space: nowrap;
         }
         .viewer-title {
           text-align: center;
@@ -3433,30 +3518,29 @@ export default function Home() {
                 )}
               </div>
 
-              {isSubscribed && (!activeFile.isLocal || activeFile.isGithub) ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                {isSubscribed && (!activeFile.isLocal || activeFile.isGithub) && (
+                  <button
+                    className="pill-btn"
+                    onClick={() =>
+                      activeFile.isGithub
+                        ? saveGithubFileOffline(activeFile)
+                        : saveSingleFileOffline(activeFile)
+                    }
+                    disabled={savedIdsSet.has(activeFile.id) || downloadingIds[activeFile.id]}
+                    style={{
+                      background: savedIdsSet.has(activeFile.id) ? '#10b981' : '#a78bfa',
+                      color: '#0b1120',
+                      border: 'none',
+                    }}
+                  >
+                    {savedIdsSet.has(activeFile.id) ? 'محفوظ ✓' : 'حفظ أوفلاين 📥'}
+                  </button>
+                )}
+
                 <button
                   className="pill-btn"
-                  onClick={() =>
-                    activeFile.isGithub
-                      ? saveGithubFileOffline(activeFile)
-                      : saveSingleFileOffline(activeFile)
-                  }
-                  disabled={savedIdsSet.has(activeFile.id) || downloadingIds[activeFile.id]}
-                  style={{
-                    background: savedIdsSet.has(activeFile.id) ? '#10b981' : '#a78bfa',
-                    color: '#0b1120',
-                    border: 'none',
-                  }}
-                >
-                  {savedIdsSet.has(activeFile.id) ? 'محفوظ ✓' : 'حفظ أوفلاين 📥'}
-                </button>
-              ) : activeFile.isLocal && isLocalOffice && activeFile.blob ? (
-                <button
-                  className="pill-btn"
-                  onClick={() => {
-                    triggerDeviceDownload(activeFile.blob, activeFile.name);
-                    showToast('تم تنزيل الملف على هاتفك 📲', 'success');
-                  }}
+                  onClick={handleSaveActiveToDevice}
                   style={{
                     background: 'rgba(167, 139, 250, 0.2)',
                     color: '#c4b5fd',
@@ -3465,7 +3549,7 @@ export default function Home() {
                 >
                   حفظ على الهاتف 📲
                 </button>
-              ) : null}
+              </div>
             </div>
 
             {isLocalPdf && activeFile.blob ? (
@@ -3937,7 +4021,7 @@ export default function Home() {
                           </div>
                         </div>
 
-                        {isSubscribed && (savedFolders.length > 0 || fileObj.folderId !== 'root') && (
+                        {isSubscribed && (sortedSavedFolders.length > 0 || fileObj.folderId !== 'root') && (
                           <div className="move-row">
                             <span>نقل إلى مجلد:</span>
                             <select
@@ -3946,7 +4030,7 @@ export default function Home() {
                               onChange={(e) => handleMoveSavedFile(fileObj, e.target.value)}
                             >
                               <option value="root">الرئيسية (التنزيلات)</option>
-                              {savedFolders.map((f) => (
+                              {sortedSavedFolders.map((f) => (
                                 <option key={f.id} value={f.id}>
                                   {f.name}
                                 </option>
