@@ -438,10 +438,10 @@ function OfflineTextViewer({ blob }) {
   );
 }
 
-// ===== عارض ملفات الأوفيس المدمج (PowerPoint / Word / Excel) =====
+// ===== عارض احتياطي لملفات الأوفيس المرفوعة محلياً من الجهاز =====
 function OfflineOfficeViewer({ blob, fileName = '' }) {
   const [status, setStatus] = useState('جاري تجهيز الملف للعرض...');
-  const [mode, setMode] = useState(''); // 'pptx' | 'docx' | 'xlsx' | 'fallback'
+  const [mode, setMode] = useState('');
   const [slides, setSlides] = useState([]);
   const [docxHtml, setDocxHtml] = useState('');
   const [sheets, setSheets] = useState([]);
@@ -476,7 +476,6 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
             const xmlStr = await zip.files[slidePath].async('string');
             const doc = parser.parseFromString(xmlStr, 'application/xml');
 
-            // استخراج النصوص مرتبة حسب الفقرات
             const paragraphs = Array.from(doc.getElementsByTagNameNS('*', 'p'));
             const lines = paragraphs
               .map((p) =>
@@ -487,7 +486,6 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
               )
               .filter(Boolean);
 
-            // استخراج الجداول إن وجدت في الشريحة
             const tables = Array.from(doc.getElementsByTagNameNS('*', 'tbl')).map((tbl) => {
               const rows = Array.from(tbl.getElementsByTagNameNS('*', 'tr'));
               return rows.map((tr) =>
@@ -500,7 +498,6 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
               );
             });
 
-            // استخراج الصور المرتبطة بالشريحة
             const slideNum = slidePath.match(/slide(\d+)\.xml/i)?.[1];
             const relsPath = `ppt/slides/_rels/slide${slideNum}.xml.rels`;
             const slideImages = [];
@@ -551,7 +548,6 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
             }
             return;
           } catch (mErr) {
-            // بديل أوفلاين إذا لم تُحمَّل مكتبة mammoth بعد
             const txt = await extractTextFromOfficeBlob(blob, lower);
             if (!cancelled) {
               setFallbackText(txt || 'تعذر قراءة محتوى المستند.');
@@ -592,7 +588,6 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
           }
         }
 
-        // صيغ قديمة (.doc / .ppt)
         if (!cancelled) {
           setStatus('هذه الصيغة القديمة (.doc / .ppt) تحتاج فتحها بتطبيق خارجي — اضغط "حفظ على الهاتف 📲" بالأعلى.');
         }
@@ -622,7 +617,7 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
   if (mode === 'pptx') {
     return (
       <div
-        dir="auto"
+        dir="ltr"
         style={{
           flex: 1,
           overflow: 'auto',
@@ -648,6 +643,7 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
                 }}
               >
                 <div
+                  dir="rtl"
                   style={{
                     display: 'flex',
                     justifyContent: 'space-between',
@@ -666,12 +662,25 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
                   <span>PowerPoint</span>
                 </div>
 
-                <h3 style={{ fontSize: 18, fontWeight: 900, marginBottom: 10, lineHeight: 1.5 }}>{sl.title}</h3>
+                <h3 dir="auto" style={{ fontSize: 18, fontWeight: 900, marginBottom: 10, lineHeight: 1.5 }}>
+                  {sl.title}
+                </h3>
 
                 {sl.bodyLines.length > 0 && (
-                  <ul style={{ paddingInlineStart: 20, display: 'flex', flexDirection: 'column', gap: 7, fontSize: 14.5, lineHeight: 1.75 }}>
+                  <ul
+                    style={{
+                      paddingInlineStart: 20,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 7,
+                      fontSize: 14.5,
+                      lineHeight: 1.75,
+                    }}
+                  >
                     {sl.bodyLines.map((line, i) => (
-                      <li key={i}>{line}</li>
+                      <li key={i} dir="auto">
+                        {line}
+                      </li>
                     ))}
                   </ul>
                 )}
@@ -685,6 +694,7 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
                             {row.map((cell, cIdx) => (
                               <td
                                 key={cIdx}
+                                dir="auto"
                                 style={{
                                   border: '1px solid #d1d5db',
                                   padding: '7px 10px',
@@ -1679,7 +1689,6 @@ export default function Home() {
       navigator.storage.persist().catch(() => {});
     }
 
-    // تحميل مسبق لمكتبات العرض عشان تتخزن في الكاش وتشتغل أوفلاين
     loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js').catch(() => {});
     loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js').catch(() => {});
     loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js').catch(() => {});
@@ -1782,16 +1791,29 @@ export default function Home() {
       return false;
     }
     setDownloadingIds((prev) => ({ ...prev, [fileItem.id]: true }));
-    if (!silent) showToast(`جاري حفظ "${fileItem.name}" داخل التطبيق...`);
+    const wantsPdf = isOfficeFile(fileItem.name, fileItem.mimeType);
+    if (!silent) {
+      showToast(
+        wantsPdf
+          ? `جاري تحويل وحفظ "${fileItem.name}" كـ PDF داخل التطبيق...`
+          : `جاري حفظ "${fileItem.name}" داخل التطبيق...`
+      );
+    }
 
     try {
-      const apiUrl = `${scriptUrls[0]}?fileId=${encodeURIComponent(fileItem.id)}`;
+      const apiUrl = `${scriptUrls[0]}?fileId=${encodeURIComponent(fileItem.id)}${wantsPdf ? '&asPdf=1' : ''}`;
       const res = await fetch(apiUrl, { redirect: 'follow' });
       const data = await res.json();
 
       if (data.error || !data.base64) throw new Error(data.error || 'فشل سحب الملف');
 
-      const resolvedMime = data.mimeType || guessMime(fileItem.name);
+      const resolvedMime = data.convertedToPdf
+        ? 'application/pdf'
+        : data.mimeType || guessMime(fileItem.name);
+      const savedName = data.convertedToPdf
+        ? fileItem.name.replace(/\.(pptx?|docx?|xlsx?)$/i, '.pdf')
+        : fileItem.name;
+
       const byteChars = atob(data.base64);
       const byteNumbers = new Array(byteChars.length);
       for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
@@ -1799,7 +1821,7 @@ export default function Home() {
 
       await dbPut('files', {
         id: fileItem.id,
-        name: fileItem.name,
+        name: savedName,
         mimeType: resolvedMime,
         blob,
         size: blob.size,
@@ -1808,7 +1830,7 @@ export default function Home() {
       });
 
       await loadOfflineVault();
-      if (!silent) showToast(`تم حفظ "${fileItem.name}" في قسم التنزيلات!`, 'success');
+      if (!silent) showToast(`تم حفظ "${savedName}" في قسم التنزيلات!`, 'success');
       return true;
     } catch (e) {
       if (!silent) showToast(`تعذر حفظ "${fileItem.name}"`, 'warn');
@@ -2023,6 +2045,8 @@ export default function Home() {
     try {
       const localMatch = item.blob ? item : savedFiles.find((f) => f.id === item.id);
       let fileBlob = localMatch?.blob || null;
+      let resolvedName = localMatch?.name || item.name;
+      let resolvedMime = localMatch?.mimeType || item.mimeType || '';
 
       if (!fileBlob && item.download_url) {
         const res = await fetch(item.download_url);
@@ -2042,12 +2066,11 @@ export default function Home() {
         const byteChars = atob(data.base64);
         const byteNumbers = new Array(byteChars.length);
         for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
-        fileBlob = new Blob([new Uint8Array(byteNumbers)], {
-          type: data.mimeType || guessMime(item.name),
-        });
+        resolvedMime = data.mimeType || guessMime(item.name);
+        fileBlob = new Blob([new Uint8Array(byteNumbers)], { type: resolvedMime });
       }
 
-      const text = await extractTextFromFileBlob(fileBlob, item.name, item.mimeType || fileBlob.type);
+      const text = await extractTextFromFileBlob(fileBlob, resolvedName, resolvedMime || fileBlob.type);
       if (!text || text.length < 15) {
         showToast('الملف لا يحتوي على نص قابل للقراءة (قد يكون صوراً سكان فقط أو فارغاً)', 'warn');
         setAiExtractedText('');
@@ -3814,7 +3837,7 @@ export default function Home() {
                   <p style={{ fontSize: 13, lineHeight: 1.7 }}>
                     {isSubscribed ? (
                       <>
-                        اضغط <strong>"رفع ملف من جهازك"</strong> لإضافة PDF أو ملفات أوفيس من موبايلك هنا،
+                        اضغط <strong>"رفع ملف من جهازك"</strong> لإضافة PDF أو ملفات من موبايلك هنا،
                         <br />
                         أو نزّل أي محاضرة من قسم المواد وهتتحفظ تفتحها من غير نت!
                       </>
