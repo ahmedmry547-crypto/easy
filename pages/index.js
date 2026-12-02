@@ -28,7 +28,7 @@ function getOrCreateDeviceId() {
 }
 
 function isDownloadedLecturePdf(fileObj) {
-  if (!fileObj || fileObj.uploaded || fileObj.aiGenerated) return false;
+  if (!fileObj || fileObj.uploaded || fileObj.aiGenerated || fileObj.isGithub) return false;
   const lower = (fileObj.name || '').toLowerCase();
   const isPdf = lower.endsWith('.pdf') || fileObj.mimeType === 'application/pdf';
   return Boolean(isPdf && fileObj.blob);
@@ -420,7 +420,23 @@ function triggerDeviceDownload(blob, fileName) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-function OfflineTextViewer({ blob }) {
+function SecurityWatermark({ label }) {
+  if (!label) return null;
+  const rows = Array.from({ length: 12 });
+  return (
+    <div className="sec-watermark" aria-hidden="true">
+      {rows.map((_, i) => (
+        <div key={i} className="sec-watermark-row">
+          <span>{label}</span>
+          <span>م. أحمد حسين علي</span>
+          <span>{label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function OfflineTextViewer({ blob, protectedMode = false }) {
   const [text, setText] = useState('جاري فتح الملف...');
   useEffect(() => {
     let cancelled = false;
@@ -440,6 +456,9 @@ function OfflineTextViewer({ blob }) {
   return (
     <div
       dir="rtl"
+      className={protectedMode ? 'no-select' : ''}
+      onCopy={(e) => protectedMode && e.preventDefault()}
+      onCut={(e) => protectedMode && e.preventDefault()}
       style={{
         flex: 1,
         overflow: 'auto',
@@ -910,7 +929,7 @@ const MAX_ZOOM = 4;
 const TOP_GAP = 12;
 const clampZoom = (z) => Math.min(Math.max(z, MIN_ZOOM), MAX_ZOOM);
 
-function OfflinePdfCanvasViewer({ blob }) {
+function OfflinePdfCanvasViewer({ blob, protectedMode = false }) {
   const scrollRef = useRef(null);
   const sizerRef = useRef(null);
   const innerRef = useRef(null);
@@ -1141,7 +1160,7 @@ function OfflinePdfCanvasViewer({ blob }) {
   }, []);
 
   return (
-    <div className="pdf-wrap">
+    <div className={`pdf-wrap ${protectedMode ? 'no-select' : ''}`}>
       <div ref={scrollRef} dir="ltr" className="pdf-scroll">
         {status && <p className="pdf-status">{status}</p>}
         <div ref={sizerRef} className="pdf-sizer">
@@ -1194,7 +1213,7 @@ export default function Home() {
 
   // حالة الاشتراك الفردي المرتبط بجهاز واحد
   const [deviceId, setDeviceId] = useState('');
-  const [subData, setSubData] = useState(null); // { code, deviceId, expiresAt }
+  const [subData, setSubData] = useState(null);
   const [codeInput, setCodeInput] = useState('');
   const [activatingCode, setActivatingCode] = useState(false);
   const [codeError, setCodeError] = useState('');
@@ -1207,6 +1226,7 @@ export default function Home() {
 
   const [activeFile, setActiveFile] = useState(null);
   const [offlineBlobUrl, setOfflineBlobUrl] = useState(null);
+  const [isPrivacyBlackout, setIsPrivacyBlackout] = useState(false);
 
   const [savedFiles, setSavedFiles] = useState([]);
   const [savedFolders, setSavedFolders] = useState([]);
@@ -1256,6 +1276,50 @@ export default function Home() {
     if (!subData || !subData.code || !subData.expiresAt) return false;
     return Date.now() >= Number(subData.expiresAt);
   }, [subData]);
+
+  // تحديد هل الشاشة الحالية تعرض محتوى محمي (ملف مكتبة أو نتيجة مساعد ذكي)
+  const isProtectedFile = Boolean(activeFile && (activeFile.isGithub || activeFile.aiGenerated));
+  const isProtectedScreen = Boolean(isProtectedFile || (activeTab === 'ai' && aiResponse));
+
+  // ===== نظام التعتيم ومنع التصوير والنسخ =====
+  useEffect(() => {
+    if (!isProtectedScreen) {
+      setIsPrivacyBlackout(false);
+      return;
+    }
+
+    const triggerBlackout = () => setIsPrivacyBlackout(true);
+
+    const onVisibility = () => {
+      if (document.hidden) triggerBlackout();
+    };
+
+    const onKeyDown = (e) => {
+      const k = (e.key || '').toLowerCase();
+      if (
+        e.key === 'PrintScreen' ||
+        e.keyCode === 44 ||
+        ((e.ctrlKey || e.metaKey) && ['c', 's', 'p', 'u', 'a'].includes(k)) ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && ['i', 'j', 'c', 's', '3', '4', '5'].includes(k))
+      ) {
+        e.preventDefault();
+        triggerBlackout();
+        try {
+          navigator.clipboard?.writeText('');
+        } catch (err) {}
+      }
+    };
+
+    window.addEventListener('blur', triggerBlackout);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('keydown', onKeyDown, true);
+
+    return () => {
+      window.removeEventListener('blur', triggerBlackout);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [isProtectedScreen]);
 
   const showToast = (msg, type = 'info') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -1482,7 +1546,7 @@ export default function Home() {
     }
     const localCopy = savedFiles.find((f) => f.id === item.id);
     if (localCopy && localCopy.blob) {
-      handleOpenFile(localCopy, true);
+      handleOpenFile({ ...localCopy, isGithub: true }, true);
       return;
     }
     if (!item.download_url) {
@@ -1546,9 +1610,10 @@ export default function Home() {
         size: blob.size,
         folderId: 'root',
         savedAt: Date.now(),
+        isGithub: true,
       });
       await loadOfflineVault();
-      showToast(`تم حفظ "${item.name}" في قسم التنزيلات!`, 'success');
+      showToast(`تم حفظ "${item.name}" في قسم التنزيلات داخل التطبيق!`, 'success');
       return true;
     } catch (err) {
       showToast(`تعذر حفظ "${item.name}"`, 'warn');
@@ -2065,18 +2130,36 @@ export default function Home() {
     }
 
     const localCopy = isOfflineItem ? item : savedFiles.find((f) => f.id === item.id);
+    const isGithubFlag = Boolean(
+      item.isGithub || localCopy?.isGithub || String(item.id || '').startsWith('gh_')
+    );
+    const isAiFlag = Boolean(
+      item.aiGenerated || localCopy?.aiGenerated || String(item.id || '').startsWith('ai_')
+    );
+
     if (localCopy && localCopy.blob && (isOfflineItem || isOfflineMode || !navigator.onLine)) {
       const url = URL.createObjectURL(localCopy.blob);
       setOfflineBlobUrl(url);
-      setActiveFile({ ...localCopy, url, isLocal: true });
+      setActiveFile({
+        ...localCopy,
+        url,
+        isLocal: true,
+        isGithub: isGithubFlag,
+        aiGenerated: isAiFlag,
+      });
       return;
     }
 
-    setActiveFile(localCopy ? { ...item, blob: localCopy.blob } : item);
+    setActiveFile(
+      localCopy
+        ? { ...item, blob: localCopy.blob, isGithub: isGithubFlag, aiGenerated: isAiFlag }
+        : { ...item, isGithub: isGithubFlag, aiGenerated: isAiFlag }
+    );
   };
 
   const closeViewer = () => {
     setActiveFile(null);
+    setIsPrivacyBlackout(false);
     if (offlineBlobUrl) {
       URL.revokeObjectURL(offlineBlobUrl);
       setOfflineBlobUrl(null);
@@ -2086,26 +2169,23 @@ export default function Home() {
   const handleSaveActiveToDevice = async () => {
     if (!activeFile) return;
 
+    // منع تنزيل ملفات المكتبة أو نتائج المساعد الذكي على الهاتف نهائياً
+    if (
+      activeFile.isGithub ||
+      activeFile.aiGenerated ||
+      String(activeFile.id || '').startsWith('gh_') ||
+      String(activeFile.id || '').startsWith('ai_')
+    ) {
+      showToast('هذا الملف محمي — متاح للقراءة داخل التطبيق فقط 🔒', 'warn');
+      return;
+    }
+
     const existingBlob =
       activeFile.blob || savedFiles.find((f) => f.id === activeFile.id)?.blob || null;
 
     if (existingBlob) {
       triggerDeviceDownload(existingBlob, activeFile.name);
       showToast('تم تنزيل الملف على هاتفك 📲', 'success');
-      return;
-    }
-
-    if (activeFile.download_url) {
-      try {
-        showToast(`جاري تنزيل "${activeFile.name}" على هاتفك...`);
-        const res = await fetch(activeFile.download_url);
-        if (!res.ok) throw new Error('فشل التحميل');
-        const blob = await res.blob();
-        triggerDeviceDownload(blob, activeFile.name);
-        showToast('تم تنزيل الملف على هاتفك 📲', 'success');
-      } catch (e) {
-        showToast('تعذر تنزيل الملف على الهاتف', 'warn');
-      }
       return;
     }
 
@@ -2300,7 +2380,7 @@ export default function Home() {
         return;
       }
       if (aiUsedToday >= DAILY_AI_LIMIT) {
-        showToast('خلّصت الـ 5 أسئلة المخصصة النهاردة — استخدم زرار النسخ لـ ChatGPT أو Gemini', 'warn');
+        showToast('خلّصت الـ 5 أسئلة المخصصة النهاردة — استخدم زرار المتابعة مع ChatGPT أو Gemini', 'warn');
         return;
       }
     }
@@ -2335,7 +2415,7 @@ export default function Home() {
         incrementDailyUsage();
       }
     } catch (err) {
-      showToast(err.message || 'تعذر الحصول على رد، جرب النسخ إلى ChatGPT أو Gemini', 'warn');
+      showToast(err.message || 'تعذر الحصول على رد، جرب المتابعة مع ChatGPT أو Gemini', 'warn');
     } finally {
       setAiGenerating(false);
     }
@@ -2397,7 +2477,7 @@ export default function Home() {
       });
 
       await loadOfflineVault();
-      showToast(`تم حفظ "${title}" في قسم التنزيلات`, 'success');
+      showToast(`تم حفظ "${title}" في قسم التنزيلات داخل التطبيق`, 'success');
     } catch (e) {
       showToast('تعذر حفظ النتيجة', 'warn');
     }
@@ -2414,7 +2494,7 @@ export default function Home() {
     try {
       await navigator.clipboard.writeText(payload);
       showToast(
-        `تم نسخ المحتوى! اعمل لصق (Paste) داخل ${target === 'chatgpt' ? 'ChatGPT' : 'Gemini'}`,
+        `تم نسخ محتوى المحاضرة! اعمل لصق (Paste) داخل ${target === 'chatgpt' ? 'ChatGPT' : 'Gemini'}`,
         'success'
       );
     } catch (e) {
@@ -2705,6 +2785,19 @@ export default function Home() {
           font-family: inherit;
         }
 
+        .no-select,
+        .no-select * {
+          user-select: none !important;
+          -webkit-user-select: none !important;
+          -webkit-touch-callout: none !important;
+        }
+
+        @media print {
+          body {
+            display: none !important;
+          }
+        }
+
         .docx-paper h1,
         .docx-paper h2,
         .docx-paper h3 {
@@ -2727,7 +2820,7 @@ export default function Home() {
         }
         .docx-paper td,
         .docx-paper th {
-          border: 1px solid #cbd5e1;
+          border: 1px solid #cbd5db;
           padding: 7px 10px;
         }
         .docx-paper img {
@@ -2782,12 +2875,90 @@ export default function Home() {
         }
 
         .app {
+          position: relative;
           min-height: 100vh;
-          padding-bottom: 110px;
+          padding-bottom: 108px;
           color: var(--text);
           background: radial-gradient(900px 420px at 100% -10%, var(--bg-glow-1), transparent 60%),
             radial-gradient(800px 420px at -10% 10%, var(--bg-glow-2), transparent 60%), var(--bg);
           transition: background-color 0.25s ease, color 0.25s ease;
+        }
+
+        /* خلفية حقوق الملكية الخفيفة */
+        .bg-copyright {
+          position: fixed;
+          inset: 0;
+          z-index: 0;
+          pointer-events: none;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+          align-items: center;
+          padding: 96px 16px 100px;
+          opacity: 0.045;
+          font-weight: 900;
+          font-size: 16px;
+          text-align: center;
+          user-select: none;
+        }
+        .app[data-theme='light'] .bg-copyright {
+          opacity: 0.055;
+        }
+
+        .copyright-footer {
+          margin-top: 28px;
+          padding: 12px 16px;
+          border-radius: 16px;
+          border: 1px dashed var(--border);
+          background: var(--surface);
+          text-align: center;
+          font-size: 12px;
+          font-weight: 800;
+          color: var(--sub);
+          line-height: 1.7;
+        }
+        .copyright-footer strong {
+          color: var(--accent);
+        }
+
+        /* العلامة المائية الأمنية للمكتبة والمساعد الذكي */
+        .sec-watermark {
+          position: absolute;
+          inset: 0;
+          z-index: 15;
+          pointer-events: none;
+          overflow: hidden;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-around;
+          opacity: 0.13;
+        }
+        .sec-watermark-row {
+          display: flex;
+          justify-content: space-around;
+          gap: 24px;
+          transform: rotate(-22deg);
+          white-space: nowrap;
+          font-size: 13px;
+          font-weight: 900;
+          color: #94a3b8;
+          letter-spacing: 1px;
+        }
+
+        /* شاشة التعتيم الأسود عند محاولة التصوير أو الخروج */
+        .privacy-blackout {
+          position: fixed;
+          inset: 0;
+          z-index: 9999;
+          background: #000000;
+          color: #ffffff;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          text-align: center;
+          padding: 24px;
+          gap: 14px;
         }
 
         @keyframes fadeSlideUp {
@@ -2906,6 +3077,8 @@ export default function Home() {
         }
 
         .main {
+          position: relative;
+          z-index: 1;
           max-width: 700px;
           margin: 18px auto;
           padding: 0 16px;
@@ -3320,6 +3493,8 @@ export default function Home() {
           box-shadow: 0 0 0 4px var(--accent-soft);
         }
         .ai-result-card {
+          position: relative;
+          overflow: hidden;
           padding: 18px;
           margin-bottom: 14px;
           line-height: 1.85;
@@ -3466,6 +3641,13 @@ export default function Home() {
           flex-direction: column;
           color: #f4f6ff;
         }
+        .viewer-body {
+          position: relative;
+          flex: 1;
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+        }
         .viewer-bar {
           padding: 12px 14px;
           background: rgba(17, 22, 46, 0.95);
@@ -3602,7 +3784,39 @@ export default function Home() {
         }
       `}</style>
 
-      <div className="app" dir="rtl" data-theme={dark ? 'dark' : 'light'}>
+      <div
+        className="app"
+        dir="rtl"
+        data-theme={dark ? 'dark' : 'light'}
+        onContextMenu={(e) => {
+          if (isProtectedScreen) e.preventDefault();
+        }}
+      >
+        {/* علامة حقوق الملكية في الخلفية */}
+        <div className="bg-copyright" aria-hidden="true">
+          <div>جميع حقوق الطبع والنشر محفوظة © مهندس/ أحمد حسين علي</div>
+          <div>دفتري • مهندس/ أحمد حسين علي</div>
+          <div>جميع حقوق الطبع والنشر محفوظة © مهندس/ أحمد حسين علي</div>
+        </div>
+
+        {/* شاشة التعتيم الأسود الفوري عند محاولة التقاط الشاشة أو الخروج من التطبيق */}
+        {isPrivacyBlackout && isProtectedScreen && (
+          <div className="privacy-blackout" onClick={() => setIsPrivacyBlackout(false)}>
+            <div style={{ fontSize: 54 }}>🔒</div>
+            <h3 style={{ fontSize: 20, fontWeight: 900 }}>المحتوى محمي ضد التصوير والنسخ</h3>
+            <p style={{ fontSize: 13.5, color: '#94a3b8', maxWidth: 340, lineHeight: 1.8 }}>
+              ملفات المكتبة ونتائج المساعد الذكي متاحة للقراءة داخل التطبيق فقط.
+            </p>
+            <button
+              className="cta primary"
+              style={{ marginTop: 8, padding: '12px 26px' }}
+              onClick={() => setIsPrivacyBlackout(false)}
+            >
+              العودة للقراءة 📖
+            </button>
+          </div>
+        )}
+
         {toast && (
           <>
             <div className="toast-backdrop" onClick={dismissToast} />
@@ -3628,7 +3842,10 @@ export default function Home() {
         )}
 
         {activeFile && (
-          <div className="viewer">
+          <div
+            className={`viewer ${isProtectedFile ? 'no-select' : ''}`}
+            onContextMenu={(e) => isProtectedFile && e.preventDefault()}
+          >
             <div className="viewer-bar">
               <button className="close-btn" onClick={closeViewer}>
                 ✕ إغلاق
@@ -3636,13 +3853,19 @@ export default function Home() {
 
               <div className="viewer-title">
                 <div className="n">{activeFile.title || activeFile.name}</div>
-                {activeFile.isLocal && !activeFile.isGithub && (
-                  <span className="s">⚡ يعمل بدون إنترنت من ذاكرة التطبيق</span>
+                {isProtectedFile ? (
+                  <span className="s" style={{ color: '#fbbf24' }}>
+                    🔒 محمي — للقراءة داخل التطبيق فقط
+                  </span>
+                ) : (
+                  activeFile.isLocal && (
+                    <span className="s">⚡ يعمل بدون إنترنت من ذاكرة التطبيق</span>
+                  )
                 )}
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                {isSubscribed && (!activeFile.isLocal || activeFile.isGithub) && (
+                {isSubscribed && (!activeFile.isLocal || activeFile.isGithub) && !activeFile.aiGenerated && (
                   <button
                     className="pill-btn"
                     onClick={() =>
@@ -3661,57 +3884,63 @@ export default function Home() {
                   </button>
                 )}
 
-                <button
-                  className="pill-btn"
-                  onClick={handleSaveActiveToDevice}
-                  style={{
-                    background: 'rgba(167, 139, 250, 0.2)',
-                    color: '#c4b5fd',
-                    border: '1px solid rgba(167, 139, 250, 0.35)',
-                  }}
-                >
-                  حفظ على الهاتف 📲
-                </button>
+                {!isProtectedFile && (
+                  <button
+                    className="pill-btn"
+                    onClick={handleSaveActiveToDevice}
+                    style={{
+                      background: 'rgba(167, 139, 250, 0.2)',
+                      color: '#c4b5fd',
+                      border: '1px solid rgba(167, 139, 250, 0.35)',
+                    }}
+                  >
+                    حفظ على الهاتف 📲
+                  </button>
+                )}
               </div>
             </div>
 
-            {isLocalPdf && activeFile.blob ? (
-              <OfflinePdfCanvasViewer blob={activeFile.blob} />
-            ) : isLocalOffice && activeFile.blob ? (
-              <OfflineOfficeViewer blob={activeFile.blob} fileName={activeFile.name} />
-            ) : isLocalText && activeFile.blob ? (
-              <OfflineTextViewer blob={activeFile.blob} />
-            ) : isLocalAudio ? (
-              <div className="viewer-center">
-                <div style={{ fontSize: 68 }}>🎧</div>
-                <p style={{ fontWeight: 800, textAlign: 'center' }}>{activeFile.name}</p>
-                <audio controls autoPlay src={activeFile.url} style={{ width: '100%', maxWidth: 420 }} />
-              </div>
-            ) : isLocalImage ? (
-              <div className="viewer-center" style={{ padding: 8 }}>
-                <img
+            <div className="viewer-body">
+              {isProtectedFile && <SecurityWatermark label={subData?.code || 'دفتري'} />}
+
+              {isLocalPdf && activeFile.blob ? (
+                <OfflinePdfCanvasViewer blob={activeFile.blob} protectedMode={isProtectedFile} />
+              ) : isLocalOffice && activeFile.blob ? (
+                <OfflineOfficeViewer blob={activeFile.blob} fileName={activeFile.name} />
+              ) : isLocalText && activeFile.blob ? (
+                <OfflineTextViewer blob={activeFile.blob} protectedMode={isProtectedFile} />
+              ) : isLocalAudio ? (
+                <div className="viewer-center">
+                  <div style={{ fontSize: 68 }}>🎧</div>
+                  <p style={{ fontWeight: 800, textAlign: 'center' }}>{activeFile.name}</p>
+                  <audio controls autoPlay src={activeFile.url} style={{ width: '100%', maxWidth: 420 }} />
+                </div>
+              ) : isLocalImage ? (
+                <div className="viewer-center" style={{ padding: 8 }}>
+                  <img
+                    src={activeFile.url}
+                    alt={activeFile.name}
+                    style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 12 }}
+                  />
+                </div>
+              ) : isLocalVideo ? (
+                <div className="viewer-center" style={{ padding: 8 }}>
+                  <video
+                    controls
+                    playsInline
+                    src={activeFile.url}
+                    style={{ width: '100%', maxHeight: '100%', borderRadius: 12, background: '#000' }}
+                  />
+                </div>
+              ) : (
+                <iframe
                   src={activeFile.url}
-                  alt={activeFile.name}
-                  style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 12 }}
+                  style={{ flex: 1, width: '100%', border: 'none', background: '#060914' }}
+                  title={activeFile.name}
+                  allow="autoplay"
                 />
-              </div>
-            ) : isLocalVideo ? (
-              <div className="viewer-center" style={{ padding: 8 }}>
-                <video
-                  controls
-                  playsInline
-                  src={activeFile.url}
-                  style={{ width: '100%', maxHeight: '100%', borderRadius: 12, background: '#000' }}
-                />
-              </div>
-            ) : (
-              <iframe
-                src={activeFile.url}
-                style={{ flex: 1, width: '100%', border: 'none', background: '#060914' }}
-                title={activeFile.name}
-                allow="autoplay"
-              />
-            )}
+              )}
+            </div>
           </div>
         )}
 
@@ -4085,6 +4314,12 @@ export default function Home() {
                       : getFileIcon(fileObj.name);
                     const sizeMB = fileObj.size ? (fileObj.size / (1024 * 1024)).toFixed(1) + ' MB' : '';
                     const canAi = isAiSupportedFile(fileObj.name, fileObj.mimeType);
+                    const isProtectedItem = Boolean(
+                      fileObj.isGithub ||
+                        fileObj.aiGenerated ||
+                        String(fileObj.id || '').startsWith('gh_') ||
+                        String(fileObj.id || '').startsWith('ai_')
+                    );
                     return (
                       <div key={fileObj.id} className="item item-col animate-item">
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
@@ -4107,8 +4342,10 @@ export default function Home() {
                                     >
                                       {fileObj.kindTag || 'نتيجة'}
                                     </span>
-                                    {new Date(fileObj.savedAt || Date.now()).toLocaleDateString('ar-EG')}
+                                    {new Date(fileObj.savedAt || Date.now()).toLocaleDateString('ar-EG')} • محمي 🔒
                                   </>
+                                ) : isProtectedItem ? (
+                                  'من المكتبة • محمي داخل التطبيق 🔒'
                                 ) : fileObj.uploaded ? (
                                   'مرفوع من جهازك'
                                 ) : (
@@ -4120,7 +4357,7 @@ export default function Home() {
                           </div>
 
                           <div className="item-actions">
-                            {isSubscribed && canAi && (
+                            {isSubscribed && canAi && !fileObj.aiGenerated && (
                               <button
                                 className="pill-btn soft"
                                 onClick={() => handleSelectLectureForAi(fileObj)}
@@ -4172,7 +4409,7 @@ export default function Home() {
               <div className="card hero">
                 <div className="hero-top">
                   <div>
-                    <span className="eyebrow">📚 المراجعات والامتحانات المشتركة</span>
+                    <span className="eyebrow">📚 المراجعات والامتحانات المشتركة (محمية داخل التطبيق)</span>
                     <h2>{currentLibrary.name}</h2>
                   </div>
 
@@ -4278,7 +4515,7 @@ export default function Home() {
                           </div>
                           <div style={{ minWidth: 0 }}>
                             <div className="item-title">{item.name}</div>
-                            <div className="item-sub">{sizeMB} • اضغط للفتح</div>
+                            <div className="item-sub">{sizeMB} • قراءة داخل التطبيق فقط 🔒</div>
                           </div>
                         </div>
 
@@ -4302,7 +4539,7 @@ export default function Home() {
                             }}
                             disabled={isBusy}
                           >
-                            {isBusy ? '⏳...' : isSaved ? 'محفوظ ✓' : 'تنزيل 📥'}
+                            {isBusy ? '⏳...' : isSaved ? 'محفوظ ✓' : 'حفظ أوفلاين 📥'}
                           </button>
                         </div>
                       </div>
@@ -4629,7 +4866,7 @@ export default function Home() {
                   <div className="card ai-box">
                     <span className="eyebrow">🚀 متابعة بلا حدود خارج التطبيق</span>
                     <p style={{ fontSize: 12, color: 'var(--sub)', marginTop: 4 }}>
-                      ينسخ نص الملف وسؤالك تلقائياً ويفتحلك الموقع مباشرة:
+                      ينسخ نص المحاضرة وسؤالك تلقائياً ويفتحلك الموقع مباشرة:
                     </p>
                     <div className="ext-ai-grid">
                       <button
@@ -4637,14 +4874,14 @@ export default function Home() {
                         onClick={() => handleOpenExternalAi('chatgpt')}
                         disabled={!aiExtractedText}
                       >
-                        📋 نسخ وفتح ChatGPT
+                        📋 متابعة في ChatGPT
                       </button>
                       <button
                         className="cta secondary"
                         onClick={() => handleOpenExternalAi('gemini')}
                         disabled={!aiExtractedText}
                       >
-                        ✨ نسخ وفتح Gemini
+                        ✨ متابعة في Gemini
                       </button>
                     </div>
                   </div>
@@ -4657,7 +4894,14 @@ export default function Home() {
                   )}
 
                   {!aiGenerating && aiResponse && (
-                    <div className="card ai-result-card animate-item">
+                    <div
+                      className="card ai-result-card animate-item no-select"
+                      onCopy={(e) => e.preventDefault()}
+                      onCut={(e) => e.preventDefault()}
+                      onContextMenu={(e) => e.preventDefault()}
+                    >
+                      <SecurityWatermark label={subData?.code || 'دفتري'} />
+
                       <div
                         style={{
                           display: 'flex',
@@ -4667,6 +4911,7 @@ export default function Home() {
                           paddingBottom: 10,
                           borderBottom: '1px solid var(--border)',
                           gap: 8,
+                          flexWrap: 'wrap',
                         }}
                       >
                         <span
@@ -4676,33 +4921,26 @@ export default function Home() {
                             color: aiWasCached ? 'var(--ok)' : 'var(--accent)',
                           }}
                         >
-                          {aiWasCached ? '⚡ محفوظ جاهز من الدفعة' : '✨ تم التوليد الآن'}
+                          {aiWasCached ? '⚡ محفوظ جاهز من الدفعة' : '✨ تم التوليد الآن'} • محمي 🔒
                         </span>
 
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          {AI_ACTION_LABELS[aiResultAction] && (
-                            <button className="pill-btn ok" onClick={handleSaveAiResult}>
-                              حفظ في التنزيلات 💾
-                            </button>
-                          )}
-                          <button
-                            className="pill-btn soft"
-                            onClick={() => {
-                              navigator.clipboard?.writeText(aiResponse);
-                              showToast('تم نسخ الإجابة!', 'success');
-                            }}
-                          >
-                            نسخ النتيجة 📋
+                        {AI_ACTION_LABELS[aiResultAction] && (
+                          <button className="pill-btn ok" onClick={handleSaveAiResult}>
+                            حفظ في التنزيلات 💾
                           </button>
-                        </div>
+                        )}
                       </div>
-                      <div>{aiResponse}</div>
+                      <div style={{ position: 'relative', zIndex: 1 }}>{aiResponse}</div>
                     </div>
                   )}
                 </>
               )}
             </div>
           )}
+
+          <footer className="copyright-footer">
+            جميع حقوق الطبع والنشر محفوظة © <strong>مهندس/ أحمد حسين علي</strong>
+          </footer>
         </main>
 
         <nav className="bottom-nav">
