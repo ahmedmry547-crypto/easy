@@ -111,6 +111,22 @@ function sortTree(nodes) {
   return nodes;
 }
 
+function rebuildStackFromNames(treeNodes, savedNames = []) {
+  const nextStack = [{ name: 'الرئيسية', children: treeNodes }];
+  if (!Array.isArray(savedNames) || savedNames.length <= 1) return nextStack;
+  let cursor = treeNodes;
+  for (let i = 1; i < savedNames.length; i++) {
+    const found = cursor.find((item) => item.type === 'folder' && item.name === savedNames[i]);
+    if (found) {
+      nextStack.push(found);
+      cursor = found.children || [];
+    } else {
+      break;
+    }
+  }
+  return nextStack;
+}
+
 function flattenAiFiles(nodes, pathPrefix = '') {
   let list = [];
   for (const node of nodes || []) {
@@ -1229,6 +1245,7 @@ export default function Home() {
   const [aiSearch, setAiSearch] = useState('');
 
   const fileInputRef = useRef(null);
+  const pathRestoredRef = useRef(false);
 
   const isSubscribed = useMemo(() => {
     if (!subData || !subData.code || !subData.expiresAt) return false;
@@ -1330,11 +1347,16 @@ export default function Home() {
     } catch (e) {}
   };
 
-  const loadOfflineVault = async () => {
+  const loadOfflineVault = async (validateFolder = false) => {
     try {
       const [files, folders] = await Promise.all([dbGetAll('files'), dbGetAll('folders')]);
       setSavedFiles(files);
       setSavedFolders(folders);
+      if (validateFolder) {
+        setCurrentOfflineFolder((prev) =>
+          prev === 'root' || folders.some((f) => f.id === prev) ? prev : 'root'
+        );
+      }
     } catch (e) {
       console.error(e);
     }
@@ -1686,18 +1708,6 @@ export default function Home() {
     const devId = getOrCreateDeviceId();
     setDeviceId(devId);
 
-    // تصفير أي مسارات فرعية عند الريستارت مع الإبقاء على التاب الحالي في صفحته الرئيسية
-    setActiveFile(null);
-    setCurrentOfflineFolder('root');
-    setAiSelectedLecture(null);
-    setAiExtractedText('');
-    setAiResponse('');
-    setAiResultAction('');
-    setSearch('');
-    setLibrarySearch('');
-    setVideosSearch('');
-    setAiSearch('');
-
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
@@ -1711,6 +1721,11 @@ export default function Home() {
     loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js').catch(() => {});
 
     let parsedSub = null;
+    let savedDrivePath = null;
+    let savedOfflineFolderId = 'root';
+    let savedLibPath = null;
+    let savedVidPath = null;
+
     try {
       const savedTheme = localStorage.getItem('daftary_theme');
       if (savedTheme) setDark(savedTheme === 'dark');
@@ -1731,6 +1746,30 @@ export default function Home() {
         setActiveTab(savedTab);
       }
 
+      const rawDrivePath = localStorage.getItem('daftary_drive_path');
+      if (rawDrivePath) {
+        const arr = JSON.parse(rawDrivePath);
+        if (Array.isArray(arr) && arr.length > 0) savedDrivePath = arr;
+      }
+
+      const rawOfflineFolder = localStorage.getItem('daftary_offline_folder');
+      if (rawOfflineFolder && activeNow) {
+        savedOfflineFolderId = rawOfflineFolder;
+        setCurrentOfflineFolder(rawOfflineFolder);
+      }
+
+      const rawLibPath = localStorage.getItem('daftary_library_path');
+      if (rawLibPath) {
+        const arr = JSON.parse(rawLibPath);
+        if (Array.isArray(arr) && arr.length > 0) savedLibPath = arr;
+      }
+
+      const rawVidPath = localStorage.getItem('daftary_videos_path');
+      if (rawVidPath) {
+        const arr = JSON.parse(rawVidPath);
+        if (Array.isArray(arr) && arr.length > 0) savedVidPath = arr;
+      }
+
       const usageRaw = localStorage.getItem('daftary_ai_usage');
       if (usageRaw) {
         const parsed = JSON.parse(usageRaw);
@@ -1738,26 +1777,60 @@ export default function Home() {
       }
     } catch (e) {}
 
-    loadOfflineVault();
+    loadOfflineVault(savedOfflineFolderId !== 'root');
     if (parsedSub?.code) {
       verifyStoredSubscription(parsedSub, devId);
     }
 
     const activeNow = Boolean(parsedSub?.code && parsedSub?.expiresAt && Date.now() < Number(parsedSub.expiresAt));
     if (activeNow) {
-      setLibraryStack([{ name: 'المكتبة', path: 'pdfs', items: [] }]);
-      setVideosStack([{ name: 'الفيديوهات', path: 'pdfs', items: [] }]);
-      loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, false, false);
-      loadVideosFolder({ name: 'الفيديوهات', path: 'pdfs' }, false, false);
+      const initialLibStack = savedLibPath
+        ? savedLibPath.map((s) => {
+            let cachedItems = [];
+            try {
+              const raw = localStorage.getItem(`daftary_gh_lib_${s.path}`);
+              if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed.items)) {
+                  cachedItems = parsed.items.filter((it) => !it.name?.includes('فيديوهات'));
+                }
+              }
+            } catch (e) {}
+            return { name: s.name, path: s.path, items: cachedItems };
+          })
+        : [{ name: 'المكتبة', path: 'pdfs', items: [] }];
+      setLibraryStack(initialLibStack);
+      const lastLib = initialLibStack[initialLibStack.length - 1];
+      loadLibraryFolder({ name: lastLib.name, path: lastLib.path }, false, false);
+
+      const initialVidStack = savedVidPath
+        ? savedVidPath.map((s) => {
+            let cachedItems = [];
+            try {
+              const raw = localStorage.getItem(`daftary_gh_vid_${s.path}`);
+              if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed.items)) cachedItems = parsed.items;
+              }
+            } catch (e) {}
+            return { name: s.name, path: s.path, items: cachedItems };
+          })
+        : [{ name: 'الفيديوهات', path: 'pdfs', items: [] }];
+      setVideosStack(initialVidStack);
+      const lastVid = initialVidStack[initialVidStack.length - 1];
+      loadVideosFolder({ name: lastVid.name, path: lastVid.path }, false, false);
     }
 
     const cached = localStorage.getItem('daftary_tree_cache');
     if (cached) {
       const parsed = sortTree(JSON.parse(cached));
       setTree(parsed);
-      setStack([{ name: 'الرئيسية', children: parsed }]);
+      setStack(rebuildStackFromNames(parsed, savedDrivePath));
       setLoading(false);
     }
+
+    pathRestoredRef.current = true;
+
     if (!navigator.onLine) {
       setIsOfflineMode(true);
       setActiveTab('downloads');
@@ -1782,19 +1855,53 @@ export default function Home() {
   }, [activeTab]);
 
   useEffect(() => {
+    if (!pathRestoredRef.current) return;
+    try {
+      localStorage.setItem('daftary_drive_path', JSON.stringify(stack.map((s) => s.name)));
+    } catch (e) {}
+  }, [stack]);
+
+  useEffect(() => {
+    if (!pathRestoredRef.current) return;
+    try {
+      localStorage.setItem('daftary_offline_folder', currentOfflineFolder);
+    } catch (e) {}
+  }, [currentOfflineFolder]);
+
+  useEffect(() => {
+    if (!pathRestoredRef.current) return;
+    try {
+      localStorage.setItem(
+        'daftary_library_path',
+        JSON.stringify(libraryStack.map((s) => ({ name: s.name, path: s.path })))
+      );
+    } catch (e) {}
+  }, [libraryStack]);
+
+  useEffect(() => {
+    if (!pathRestoredRef.current) return;
+    try {
+      localStorage.setItem(
+        'daftary_videos_path',
+        JSON.stringify(videosStack.map((s) => ({ name: s.name, path: s.path })))
+      );
+    } catch (e) {}
+  }, [videosStack]);
+
+  useEffect(() => {
     if (tree.length > 0) {
       setStack((prev) => {
-        if (prev.length <= 1) return [{ name: 'الرئيسية', children: tree }];
-        let nextStack = [{ name: 'الرئيسية', children: tree }];
-        let cursor = tree;
-        for (let i = 1; i < prev.length; i++) {
-          const found = cursor.find((item) => item.type === 'folder' && item.name === prev[i].name);
-          if (found) {
-            nextStack.push(found);
-            cursor = found.children || [];
-          } else break;
+        let savedNames = prev.map((p) => p.name);
+        if (savedNames.length <= 1) {
+          try {
+            const rawDrivePath = localStorage.getItem('daftary_drive_path');
+            if (rawDrivePath) {
+              const arr = JSON.parse(rawDrivePath);
+              if (Array.isArray(arr) && arr.length > 1) savedNames = arr;
+            }
+          } catch (e) {}
         }
-        return nextStack;
+        return rebuildStackFromNames(tree, savedNames);
       });
     }
   }, [tree]);
@@ -2352,8 +2459,13 @@ export default function Home() {
   }, [currentLibrary, librarySearch]);
 
   const navigateLibraryTo = (index) => {
-    setLibraryStack(libraryStack.slice(0, index + 1));
+    const nextStack = libraryStack.slice(0, index + 1);
+    setLibraryStack(nextStack);
     setLibrarySearch('');
+    const target = nextStack[nextStack.length - 1];
+    if (target) {
+      loadLibraryFolder({ name: target.name, path: target.path }, false, false);
+    }
   };
 
   const currentVideos = videosStack[videosStack.length - 1] || { name: 'الفيديوهات', path: 'pdfs', items: [] };
@@ -2364,8 +2476,13 @@ export default function Home() {
   }, [currentVideos, videosSearch]);
 
   const navigateVideosTo = (index) => {
-    setVideosStack(videosStack.slice(0, index + 1));
+    const nextStack = videosStack.slice(0, index + 1);
+    setVideosStack(nextStack);
     setVideosSearch('');
+    const target = nextStack[nextStack.length - 1];
+    if (target) {
+      loadVideosFolder({ name: target.name, path: target.path }, false, false);
+    }
   };
 
   const currentFolderObj = savedFolders.find((f) => f.id === currentOfflineFolder);
@@ -2415,8 +2532,8 @@ export default function Home() {
     currentOfflineFolder,
     savedFolders,
     stackLen: stack.length,
-    libraryStackLen: libraryStack.length,
-    videosStackLen: videosStack.length,
+    libraryStack,
+    videosStack,
     closeViewer,
   };
 
@@ -2459,16 +2576,22 @@ export default function Home() {
       } else if (s.activeTab === 'ai') {
         setActiveTab(isSubscribed ? 'drive' : 'downloads');
       } else if (s.activeTab === 'library') {
-        if (s.libraryStackLen > 1) {
-          setLibraryStack((prev) => prev.slice(0, -1));
+        if (s.libraryStack.length > 1) {
+          const next = s.libraryStack.slice(0, -1);
+          setLibraryStack(next);
           setLibrarySearch('');
+          const target = next[next.length - 1];
+          if (target) loadLibraryFolder({ name: target.name, path: target.path }, false, false);
         } else {
           setActiveTab(isSubscribed ? 'drive' : 'downloads');
         }
       } else if (s.activeTab === 'videos') {
-        if (s.videosStackLen > 1) {
-          setVideosStack((prev) => prev.slice(0, -1));
+        if (s.videosStack.length > 1) {
+          const next = s.videosStack.slice(0, -1);
+          setVideosStack(next);
           setVideosSearch('');
+          const target = next[next.length - 1];
+          if (target) loadVideosFolder({ name: target.name, path: target.path }, false, false);
         } else {
           setActiveTab(isSubscribed ? 'drive' : 'downloads');
         }
@@ -4602,8 +4725,9 @@ export default function Home() {
             className={`nav-btn ${activeTab === 'library' ? 'active' : ''}`}
             onClick={() => {
               setActiveTab('library');
-              if (isSubscribed && libraryStack[0]?.items?.length === 0) {
-                loadLibraryFolder({ name: 'المكتبة', path: 'pdfs' }, false, false);
+              if (isSubscribed && libraryStack[libraryStack.length - 1]?.items?.length === 0) {
+                const target = libraryStack[libraryStack.length - 1] || { name: 'المكتبة', path: 'pdfs' };
+                loadLibraryFolder({ name: target.name, path: target.path }, false, false);
               }
             }}
           >
@@ -4614,8 +4738,9 @@ export default function Home() {
             className={`nav-btn ${activeTab === 'videos' ? 'active' : ''}`}
             onClick={() => {
               setActiveTab('videos');
-              if (isSubscribed && videosStack[0]?.items?.length === 0) {
-                loadVideosFolder({ name: 'الفيديوهات', path: 'pdfs' }, false, false);
+              if (isSubscribed && videosStack[videosStack.length - 1]?.items?.length === 0) {
+                const target = videosStack[videosStack.length - 1] || { name: 'الفيديوهات', path: 'pdfs' };
+                loadVideosFolder({ name: target.name, path: target.path }, false, false);
               }
             }}
           >
