@@ -441,7 +441,7 @@ function triggerDeviceDownload(blob, fileName) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-// ===== مُنسّق ردود المساعد الذكي (يحول Markdown لعناوين وجداول وصناديق منظمة) =====
+// ===== مُنسّق ردود المساعد الذكي (يحول Markdown لعناوين ونقط وصناديق منظمة بدون أي رموز) =====
 function renderInlineMarkdown(text = '') {
   const str = String(text || '');
   const tokenRegex = /(`[^`]+`|\*\*[^*]+?\*\*|\*(?!\s)[^*]+?(?<!\s)\*)/g;
@@ -535,7 +535,7 @@ function FormattedAiContent({ content = '' }) {
         continue;
       }
 
-      // 3. عناوين # / ## / ###
+      // 3. عناوين # / ## / ### / ####
       const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
       if (headingMatch) {
         out.push({
@@ -547,16 +547,30 @@ function FormattedAiContent({ content = '' }) {
         continue;
       }
 
-      // 4. جداول Markdown
+      // 4. تحويل أي جدول Markdown تلقائياً لبطاقات رأسية منظمة (بدون شرط | أفقية)
       if (line.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
-        const headers = parseTableRow(line);
+        const headers = parseTableRow(line).map((h) => h.replace(/\*\*/g, '').trim());
         i += 2;
-        const rows = [];
+        const cards = [];
         while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
-          rows.push(parseTableRow(lines[i]));
+          const cells = parseTableRow(lines[i]);
+          const title = cells[0] || '';
+          const details = [];
+          for (let c = 1; c < Math.max(headers.length, cells.length); c++) {
+            const val = (cells[c] || '').trim();
+            if (val) {
+              details.push({
+                label: headers[c] || `نقطة ${c}`,
+                value: val,
+              });
+            }
+          }
+          if (title || details.length > 0) {
+            cards.push({ title, details });
+          }
           i++;
         }
-        out.push({ type: 'table', headers, rows });
+        out.push({ type: 'cards', cards });
         continue;
       }
 
@@ -638,31 +652,26 @@ function FormattedAiContent({ content = '' }) {
             </pre>
           );
         }
-        if (blk.type === 'table') {
+        if (blk.type === 'cards') {
           return (
-            <div key={idx} className="md-table-wrap">
-              <table className="md-table">
-                <thead>
-                  <tr>
-                    {blk.headers.map((h, hIdx) => (
-                      <th key={hIdx} dir="auto">
-                        {renderInlineMarkdown(h)}
-                      </th>
+            <div key={idx} className="md-cards-list">
+              {blk.cards.map((card, cIdx) => (
+                <div key={cIdx} className="md-item-card" dir="auto">
+                  {card.title && (
+                    <div className="md-item-card-title" dir="auto">
+                      {renderInlineMarkdown(card.title)}
+                    </div>
+                  )}
+                  <ul className="md-ul" dir="auto">
+                    {card.details.map((d, dIdx) => (
+                      <li key={dIdx} dir="auto">
+                        <strong className="md-bold">{d.label}: </strong>
+                        {renderInlineMarkdown(d.value)}
+                      </li>
                     ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {blk.rows.map((row, rIdx) => (
-                    <tr key={rIdx}>
-                      {blk.headers.map((_, cIdx) => (
-                        <td key={cIdx} dir="auto">
-                          {renderInlineMarkdown(row[cIdx] || '')}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </ul>
+                </div>
+              ))}
             </div>
           );
         }
@@ -1512,7 +1521,6 @@ export default function Home() {
   const [syncing, setSyncing] = useState(false);
   const [isOfflineMode, setIsOfflineMode] = useState(false);
 
-  // حالة الاشتراك الفردي المرتبط بجهاز واحد
   const [deviceId, setDeviceId] = useState('');
   const [subData, setSubData] = useState(null);
   const [codeInput, setCodeInput] = useState('');
@@ -1539,19 +1547,16 @@ export default function Home() {
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
 
-  // حالات قسم المكتبة (GitHub PDFs)
   const [libraryStack, setLibraryStack] = useState([{ name: 'المكتبة', path: 'pdfs', items: [] }]);
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [librarySearch, setLibrarySearch] = useState('');
   const [libraryError, setLibraryError] = useState('');
 
-  // حالات قسم الفيديوهات (GitHub links.json)
   const [videosStack, setVideosStack] = useState([{ name: 'الفيديوهات', path: 'pdfs', items: [] }]);
   const [videosLoading, setVideosLoading] = useState(false);
   const [videosSearch, setVideosSearch] = useState('');
   const [videosError, setVideosError] = useState('');
 
-  // حالات قسم الذكاء الاصطناعي
   const [aiSourceTab, setAiSourceTab] = useState('drive');
   const [aiSelectedLecture, setAiSelectedLecture] = useState(null);
   const [aiExtractedText, setAiExtractedText] = useState('');
@@ -1578,11 +1583,9 @@ export default function Home() {
     return Date.now() >= Number(subData.expiresAt);
   }, [subData]);
 
-  // تحديد هل الشاشة الحالية تعرض محتوى محمي (ملف مكتبة أو نتيجة مساعد ذكي)
   const isProtectedFile = Boolean(activeFile && (activeFile.isGithub || activeFile.aiGenerated));
   const isProtectedScreen = Boolean(isProtectedFile || (activeTab === 'ai' && aiResponse));
 
-  // ===== نظام التعتيم ومنع التصوير والنسخ =====
   useEffect(() => {
     if (!isProtectedScreen) {
       setIsPrivacyBlackout(false);
@@ -1727,7 +1730,6 @@ export default function Home() {
     }
   };
 
-  // ===== دوال قسم المكتبة (GitHub PDFs فقط) =====
   const fetchGithubLibraryPath = async (path = 'pdfs', forceRefresh = false) => {
     const cacheKey = `daftary_gh_lib_${path}`;
     if (!forceRefresh) {
@@ -1933,7 +1935,6 @@ export default function Home() {
     }
   };
 
-  // ===== دوال قسم الفيديوهات (GitHub links.json) =====
   const fetchGithubVideosPath = async (path = 'pdfs', forceRefresh = false) => {
     const cacheKey = `daftary_gh_vid_${path}`;
     if (!forceRefresh) {
@@ -2480,7 +2481,6 @@ export default function Home() {
   const handleSaveActiveToDevice = async () => {
     if (!activeFile) return;
 
-    // منع تنزيل ملفات المكتبة أو نتائج المساعد الذكي على الهاتف نهائياً
     if (
       activeFile.isGithub ||
       activeFile.aiGenerated ||
@@ -2585,7 +2585,6 @@ export default function Home() {
     showToast('تم حذف المجلد ومحتوياته');
   };
 
-  // ===== دوال قسم الذكاء الاصطناعي (PDF / PPTX / DOCX / XLSX / TXT) =====
   const allDriveAiFiles = useMemo(() => flattenAiFiles(tree), [tree]);
   const allOfflineAiFiles = useMemo(
     () =>
@@ -2915,7 +2914,6 @@ export default function Home() {
     return path;
   }, [isSubscribed, currentOfflineFolder, savedFolders]);
 
-  // ===== زرار الرجوع بتاع الجهاز (Back) =====
   const navRef = useRef({});
   const histDepthRef = useRef(0);
   const ignorePopRef = useRef(false);
@@ -3198,7 +3196,6 @@ export default function Home() {
           transition: background-color 0.25s ease, color 0.25s ease;
         }
 
-        /* خلفية حقوق الملكية الخفيفة */
         .bg-copyright {
           position: fixed;
           inset: 0;
@@ -3235,7 +3232,6 @@ export default function Home() {
           color: var(--accent);
         }
 
-        /* العلامة المائية الأمنية للمكتبة والمساعد الذكي */
         .sec-watermark {
           position: absolute;
           inset: 0;
@@ -3259,7 +3255,6 @@ export default function Home() {
           letter-spacing: 1px;
         }
 
-        /* شاشة التعتيم الأسود عند محاولة التصوير أو الخروج */
         .privacy-blackout {
           position: fixed;
           inset: 0;
@@ -3819,7 +3814,7 @@ export default function Home() {
           margin-top: 10px;
         }
 
-        /* ===== تنسيق رد الذكاء الاصطناعي (Markdown Study Layout) ===== */
+        /* ===== تنسيق رد الذكاء الاصطناعي (عناوين ونقط وبطاقات رأسية بدون أي رموز) ===== */
         .md-body {
           display: flex;
           flex-direction: column;
@@ -3847,10 +3842,10 @@ export default function Home() {
           margin-top: 6px;
         }
         .md-h3 {
-          font-size: 15px;
-          font-weight: 800;
-          color: var(--text);
-          margin-top: 4px;
+          font-size: 15.5px;
+          font-weight: 900;
+          color: var(--accent);
+          margin-top: 6px;
         }
         .md-p {
           margin: 0;
@@ -3920,39 +3915,26 @@ export default function Home() {
           gap: 4px;
           font-size: 14px;
         }
-        .md-table-wrap {
-          width: 100%;
-          overflow-x: auto;
-          border-radius: 14px;
-          border: 1px solid var(--border);
+        .md-cards-list {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
           margin: 4px 0;
         }
-        .md-table {
-          width: 100%;
-          border-collapse: collapse;
-          font-size: 13.5px;
-          min-width: 320px;
+        .md-item-card {
+          background: rgba(124, 58, 237, 0.06);
+          border: 1px solid var(--border);
+          border-inline-start: 3px solid var(--accent);
+          border-radius: 14px;
+          padding: 11px 14px;
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
         }
-        .md-table th {
-          background: var(--accent-soft);
-          color: var(--accent);
+        .md-item-card-title {
           font-weight: 900;
-          padding: 10px 12px;
-          text-align: start;
-          border-bottom: 1px solid var(--border);
-          white-space: nowrap;
-        }
-        .md-table td {
-          padding: 9px 12px;
-          border-bottom: 1px solid var(--border);
-          vertical-align: top;
-          line-height: 1.65;
-        }
-        .md-table tr:last-child td {
-          border-bottom: none;
-        }
-        .md-table tbody tr:nth-child(even) {
-          background: rgba(124, 58, 237, 0.04);
+          font-size: 15px;
+          color: var(--accent);
         }
 
         /* Bottom nav */
@@ -4023,7 +4005,7 @@ export default function Home() {
           color: var(--accent);
         }
 
-        /* Toast (Full-screen visible banner card) */
+        /* Toast */
         .toast-backdrop {
           position: fixed;
           inset: 0;
@@ -4238,14 +4220,12 @@ export default function Home() {
           if (isProtectedScreen) e.preventDefault();
         }}
       >
-        {/* علامة حقوق الملكية في الخلفية */}
         <div className="bg-copyright" aria-hidden="true">
           <div>جميع حقوق الطبع والنشر محفوظة © مهندس/ أحمد حسين علي</div>
           <div>دفتري • مهندس/ أحمد حسين علي</div>
           <div>جميع حقوق الطبع والنشر محفوظة © مهندس/ أحمد حسين علي</div>
         </div>
 
-        {/* شاشة التعتيم الأسود الفوري عند محاولة التقاط الشاشة أو الخروج من التطبيق */}
         {isPrivacyBlackout && isProtectedScreen && (
           <div className="privacy-blackout" onClick={() => setIsPrivacyBlackout(false)}>
             <div style={{ fontSize: 54 }}>🔒</div>
@@ -5279,7 +5259,7 @@ export default function Home() {
                       className="ai-textarea"
                       value={aiCustomQuestion}
                       onChange={(e) => setAiCustomQuestion(e.target.value)}
-                      placeholder="اكتب سؤالك هنا (مثلاً: اشرحلي الجزئية بتاعة كذا أو لخصلي الجدول ده)..."
+                      placeholder="اكتب سؤالك هنا (مثلاً: اشرحلي الجزئية بتاعة كذا أو لخصلي الجزء ده)..."
                       disabled={aiExtracting || aiGenerating || !aiExtractedText}
                     />
 
