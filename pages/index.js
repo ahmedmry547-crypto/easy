@@ -215,8 +215,8 @@ async function extractTextFromPdfBlob(blob) {
     cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
     cMapPacked: true,
     standardFontDataUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/',
-    disableFontFace: true,
-    useSystemFonts: false,
+    disableFontFace: false,
+    useSystemFonts: true,
   }).promise;
 
   let fullText = '';
@@ -1038,8 +1038,8 @@ function OfflinePdfCanvasViewer({ blob, protectedMode = false }) {
           cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
           cMapPacked: true,
           standardFontDataUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/',
-          disableFontFace: true,
-          useSystemFonts: false,
+          disableFontFace: false,
+          useSystemFonts: true,
         }).promise;
         if (cancelled || !innerRef.current || !scrollRef.current) return;
 
@@ -1051,13 +1051,18 @@ function OfflinePdfCanvasViewer({ blob, protectedMode = false }) {
         const desiredWidth = Math.min(scrollRef.current.clientWidth - 24, 800);
         baseWidthRef.current = desiredWidth;
 
-        const renderMultiplier = Math.min(Math.max(window.devicePixelRatio || 2, 2) * 1.5, 3.5);
+        const baseMultiplier = Math.min(Math.max(window.devicePixelRatio || 2, 2) * 1.5, 3.5);
+        const MAX_CANVAS_PIXELS = 12000000;
 
         for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
           if (cancelled) break;
           const page = await pdf.getPage(pageNum);
           const unscaled = page.getViewport({ scale: 1 });
-          const scale = (desiredWidth / unscaled.width) * renderMultiplier;
+          let scale = (desiredWidth / unscaled.width) * baseMultiplier;
+          const projectedPixels = unscaled.width * scale * (unscaled.height * scale);
+          if (projectedPixels > MAX_CANVAS_PIXELS) {
+            scale *= Math.sqrt(MAX_CANVAS_PIXELS / projectedPixels);
+          }
           const viewport = page.getViewport({ scale });
 
           const canvas = document.createElement('canvas');
