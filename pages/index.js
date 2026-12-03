@@ -441,6 +441,272 @@ function triggerDeviceDownload(blob, fileName) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
+// ===== مُنسّق ردود المساعد الذكي (يحول Markdown لعناوين وجداول وصناديق منظمة) =====
+function renderInlineMarkdown(text = '') {
+  const str = String(text || '');
+  const tokenRegex = /(`[^`]+`|\*\*[^*]+?\*\*|\*(?!\s)[^*]+?(?<!\s)\*)/g;
+  const parts = [];
+  let lastIdx = 0;
+  let match;
+  let k = 0;
+
+  while ((match = tokenRegex.exec(str)) !== null) {
+    if (match.index > lastIdx) {
+      parts.push(str.slice(lastIdx, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('`') && token.endsWith('`')) {
+      parts.push(
+        <code key={k++} dir="ltr" className="md-inline-code">
+          {token.slice(1, -1)}
+        </code>
+      );
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      const inner = token.slice(2, -2);
+      parts.push(
+        <strong key={k++} dir="auto" className="md-bold">
+          {inner}
+        </strong>
+      );
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      const inner = token.slice(1, -1);
+      parts.push(
+        <em key={k++} dir="auto" className="md-italic">
+          {inner}
+        </em>
+      );
+    }
+    lastIdx = match.index + token.length;
+  }
+
+  if (lastIdx < str.length) {
+    parts.push(str.slice(lastIdx));
+  }
+  return parts.length > 0 ? parts : str;
+}
+
+function FormattedAiContent({ content = '' }) {
+  const blocks = useMemo(() => {
+    const cleaned = String(content || '')
+      .replace(/\n+#+\s*$/, '')
+      .trim();
+    if (!cleaned) return [];
+
+    const lines = cleaned.split(/\r?\n/);
+    const out = [];
+    let i = 0;
+
+    const isTableSep = (line = '') =>
+      /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(line);
+
+    const parseTableRow = (line = '') => {
+      let s = line.trim();
+      if (s.startsWith('|')) s = s.slice(1);
+      if (s.endsWith('|')) s = s.slice(0, -1);
+      return s.split('|').map((c) => c.trim());
+    };
+
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+
+      if (!trimmed) {
+        i++;
+        continue;
+      }
+
+      // 1. بلوك كود برمجي ```
+      if (trimmed.startsWith('```')) {
+        const codeLines = [];
+        i++;
+        while (i < lines.length && !lines[i].trim().startsWith('```')) {
+          codeLines.push(lines[i]);
+          i++;
+        }
+        if (i < lines.length) i++;
+        out.push({ type: 'code', text: codeLines.join('\n') });
+        continue;
+      }
+
+      // 2. خط فاصل ---
+      if (/^([-*_])\1{2,}$/.test(trimmed)) {
+        out.push({ type: 'hr' });
+        i++;
+        continue;
+      }
+
+      // 3. عناوين # / ## / ###
+      const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+      if (headingMatch) {
+        out.push({
+          type: 'heading',
+          level: headingMatch[1].length,
+          text: headingMatch[2].replace(/#+\s*$/, '').trim(),
+        });
+        i++;
+        continue;
+      }
+
+      // 4. جداول Markdown
+      if (line.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+        const headers = parseTableRow(line);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+          rows.push(parseTableRow(lines[i]));
+          i++;
+        }
+        out.push({ type: 'table', headers, rows });
+        continue;
+      }
+
+      // 5. اقتباس / قاعدة مهمة >
+      if (trimmed.startsWith('>')) {
+        const qLines = [];
+        while (i < lines.length && lines[i].trim().startsWith('>')) {
+          qLines.push(lines[i].trim().replace(/^>\s?/, ''));
+          i++;
+        }
+        out.push({ type: 'quote', lines: qLines });
+        continue;
+      }
+
+      // 6. قائمة نقطية (- أو * أو •)
+      if (/^\s*[-*•]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+          const isSub = /^\s{2,}[-*•]\s+/.test(lines[i]);
+          const itemText = lines[i].replace(/^\s*[-*•]\s+/, '').trim();
+          items.push({ text: itemText, sub: isSub });
+          i++;
+        }
+        out.push({ type: 'ul', items });
+        continue;
+      }
+
+      // 7. قائمة مرقمة (1. / 2.)
+      if (/^\s*\d+[.)]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+          const itemText = lines[i].replace(/^\s*\d+[.)]\s+/, '').trim();
+          items.push(itemText);
+          i++;
+        }
+        out.push({ type: 'ol', items });
+        continue;
+      }
+
+      // 8. فقرة نصية عادية
+      out.push({ type: 'p', text: trimmed });
+      i++;
+    }
+
+    return out;
+  }, [content]);
+
+  return (
+    <div className="md-body" dir="auto">
+      {blocks.map((blk, idx) => {
+        if (blk.type === 'hr') {
+          return <hr key={idx} className="md-hr" />;
+        }
+        if (blk.type === 'heading') {
+          if (blk.level === 1) {
+            return (
+              <h2 key={idx} className="md-h1" dir="auto">
+                {renderInlineMarkdown(blk.text)}
+              </h2>
+            );
+          }
+          if (blk.level === 2) {
+            return (
+              <h3 key={idx} className="md-h2" dir="auto">
+                {renderInlineMarkdown(blk.text)}
+              </h3>
+            );
+          }
+          return (
+            <h4 key={idx} className="md-h3" dir="auto">
+              {renderInlineMarkdown(blk.text)}
+            </h4>
+          );
+        }
+        if (blk.type === 'code') {
+          return (
+            <pre key={idx} dir="ltr" className="md-code-block">
+              <code>{blk.text}</code>
+            </pre>
+          );
+        }
+        if (blk.type === 'table') {
+          return (
+            <div key={idx} className="md-table-wrap">
+              <table className="md-table">
+                <thead>
+                  <tr>
+                    {blk.headers.map((h, hIdx) => (
+                      <th key={hIdx} dir="auto">
+                        {renderInlineMarkdown(h)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {blk.rows.map((row, rIdx) => (
+                    <tr key={rIdx}>
+                      {blk.headers.map((_, cIdx) => (
+                        <td key={cIdx} dir="auto">
+                          {renderInlineMarkdown(row[cIdx] || '')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        }
+        if (blk.type === 'quote') {
+          return (
+            <blockquote key={idx} className="md-quote" dir="auto">
+              {blk.lines.map((ql, qIdx) => (
+                <div key={qIdx}>{renderInlineMarkdown(ql)}</div>
+              ))}
+            </blockquote>
+          );
+        }
+        if (blk.type === 'ul') {
+          return (
+            <ul key={idx} className="md-ul" dir="auto">
+              {blk.items.map((it, liIdx) => (
+                <li key={liIdx} className={it.sub ? 'md-sub-li' : ''} dir="auto">
+                  {renderInlineMarkdown(it.text)}
+                </li>
+              ))}
+            </ul>
+          );
+        }
+        if (blk.type === 'ol') {
+          return (
+            <ol key={idx} className="md-ol" dir="auto">
+              {blk.items.map((it, liIdx) => (
+                <li key={liIdx} dir="auto">
+                  {renderInlineMarkdown(it)}
+                </li>
+              ))}
+            </ol>
+          );
+        }
+        return (
+          <p key={idx} className="md-p" dir="auto">
+            {renderInlineMarkdown(blk.text)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 function SecurityWatermark({ label }) {
   if (!label) return null;
   const rows = Array.from({ length: 12 });
@@ -457,7 +723,7 @@ function SecurityWatermark({ label }) {
   );
 }
 
-function OfflineTextViewer({ blob, protectedMode = false }) {
+function OfflineTextViewer({ blob, protectedMode = false, isAi = false }) {
   const [text, setText] = useState('جاري فتح الملف...');
   useEffect(() => {
     let cancelled = false;
@@ -474,6 +740,11 @@ function OfflineTextViewer({ blob, protectedMode = false }) {
     };
   }, [blob]);
 
+  const cleanedAiText = useMemo(() => {
+    if (!isAi) return text;
+    return text.replace(/^دفتري \| المنصة الدراسية[\s\S]*?={20,}\s*/m, '').trim();
+  }, [text, isAi]);
+
   return (
     <div
       dir="rtl"
@@ -483,17 +754,21 @@ function OfflineTextViewer({ blob, protectedMode = false }) {
       style={{
         flex: 1,
         overflow: 'auto',
-        padding: '18px 16px 40px',
+        padding: '18px 16px 50px',
         background: '#060914',
         color: '#f4f6ff',
         fontSize: 15,
         lineHeight: 1.9,
-        whiteSpace: 'pre-wrap',
-        wordBreak: 'break-word',
         WebkitOverflowScrolling: 'touch',
       }}
     >
-      {text}
+      <div style={{ maxWidth: 740, margin: '0 auto' }}>
+        {isAi ? (
+          <FormattedAiContent content="{cleanedAiText}"/>
+        ) : (
+          <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{text}</div>
+        )}
+      </div>
     </div>
   );
 }
@@ -1035,9 +1310,9 @@ function OfflinePdfCanvasViewer({ blob, protectedMode = false }) {
         const arrayBuffer = await blob.arrayBuffer();
         const pdf = await window.pdfjsLib.getDocument({
           data: arrayBuffer,
-          cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
+          cMapUrl: '[https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/](https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/)',
           cMapPacked: true,
-          standardFontDataUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/',
+          standardFontDataUrl: '[https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/](https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/)',
           disableFontFace: false,
           useSystemFonts: true,
         }).promise;
@@ -1812,10 +2087,10 @@ export default function Home() {
       navigator.storage.persist().catch(() => {});
     }
 
-    loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js').catch(() => {});
-    loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js').catch(() => {});
-    loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js').catch(() => {});
-    loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js').catch(() => {});
+    loadExternalScript('[https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js').catch](https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js').catch)(() => {});
+    loadExternalScript('[https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js').catch](https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js').catch)(() => {});
+    loadExternalScript('[https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js').catch](https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js').catch)(() => {});
+    loadExternalScript('[https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js').catch](https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js').catch)(() => {});
 
     let parsedSub = null;
     let savedDrivePath = null;
@@ -2537,7 +2812,7 @@ export default function Home() {
       showToast('افتح الموقع واعمل لصق للنص', 'warn');
     }
 
-    const url = target === 'chatgpt' ? 'https://chatgpt.com/' : 'https://gemini.google.com/app';
+    const url = target === 'chatgpt' ? '[https://chatgpt.com/](https://chatgpt.com/)' : '[https://gemini.google.com/app](https://gemini.google.com/app)';
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
@@ -2800,7 +3075,7 @@ export default function Home() {
         <meta name="theme-color" content={dark ? '#070a18' : '#f3f4fb'} />
         <link rel="manifest" href="/manifest.json" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&display=swap"
+          href="[https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&display=swap](https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&display=swap)"
           rel="stylesheet"
         />
       </Head>
@@ -3534,18 +3809,150 @@ export default function Home() {
         .ai-result-card {
           position: relative;
           overflow: hidden;
-          padding: 18px;
+          padding: 18px 16px;
           margin-bottom: 14px;
-          line-height: 1.85;
-          font-size: 14.5px;
-          white-space: pre-wrap;
-          word-break: break-word;
         }
         .ext-ai-grid {
           display: grid;
           grid-template-columns: 1fr 1fr;
           gap: 8px;
           margin-top: 10px;
+        }
+
+        /* ===== تنسيق رد الذكاء الاصطناعي (Markdown Study Layout) ===== */
+        .md-body {
+          display: flex;
+          flex-direction: column;
+          gap: 11px;
+          font-size: 14.5px;
+          line-height: 1.85;
+          word-break: break-word;
+        }
+        .md-h1 {
+          font-size: 18px;
+          font-weight: 900;
+          color: var(--accent);
+          margin-top: 6px;
+          padding-bottom: 6px;
+          border-bottom: 1px solid var(--border);
+        }
+        .md-h2 {
+          font-size: 16px;
+          font-weight: 900;
+          color: var(--accent);
+          background: var(--accent-soft);
+          padding: 8px 13px;
+          border-radius: 13px;
+          border-inline-start: 4px solid var(--accent);
+          margin-top: 6px;
+        }
+        .md-h3 {
+          font-size: 15px;
+          font-weight: 800;
+          color: var(--text);
+          margin-top: 4px;
+        }
+        .md-p {
+          margin: 0;
+        }
+        .md-hr {
+          border: none;
+          border-top: 1px dashed var(--border);
+          margin: 4px 0;
+        }
+        .md-bold {
+          font-weight: 900;
+          color: var(--text);
+          unicode-bidi: isolate;
+        }
+        .md-italic {
+          font-style: italic;
+          color: var(--sub);
+          unicode-bidi: isolate;
+        }
+        .md-inline-code {
+          font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+          font-size: 12.5px;
+          background: var(--accent-soft);
+          color: var(--accent);
+          padding: 2px 7px;
+          border-radius: 7px;
+          unicode-bidi: isolate;
+        }
+        .md-code-block {
+          background: #0a0f24;
+          color: #e2e8f0;
+          border: 1px solid rgba(255, 255, 255, 0.12);
+          border-radius: 14px;
+          padding: 13px 14px;
+          overflow-x: auto;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+          font-size: 12.5px;
+          line-height: 1.65;
+          text-align: left;
+        }
+        .md-ul,
+        .md-ol {
+          padding-inline-start: 22px;
+          display: flex;
+          flex-direction: column;
+          gap: 7px;
+        }
+        .md-ul li::marker {
+          color: var(--accent);
+        }
+        .md-ol li::marker {
+          color: var(--accent);
+          font-weight: 800;
+        }
+        .md-sub-li {
+          margin-inline-start: 16px;
+          list-style-type: circle;
+          font-size: 14px;
+        }
+        .md-quote {
+          background: var(--accent-soft);
+          border-inline-start: 4px solid var(--accent);
+          border-radius: 13px;
+          padding: 11px 14px;
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+          font-size: 14px;
+        }
+        .md-table-wrap {
+          width: 100%;
+          overflow-x: auto;
+          border-radius: 14px;
+          border: 1px solid var(--border);
+          margin: 4px 0;
+        }
+        .md-table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 13.5px;
+          min-width: 320px;
+        }
+        .md-table th {
+          background: var(--accent-soft);
+          color: var(--accent);
+          font-weight: 900;
+          padding: 10px 12px;
+          text-align: start;
+          border-bottom: 1px solid var(--border);
+          white-space: nowrap;
+        }
+        .md-table td {
+          padding: 9px 12px;
+          border-bottom: 1px solid var(--border);
+          vertical-align: top;
+          line-height: 1.65;
+        }
+        .md-table tr:last-child td {
+          border-bottom: none;
+        }
+        .md-table tbody tr:nth-child(even) {
+          background: rgba(124, 58, 237, 0.04);
         }
 
         /* Bottom nav */
@@ -3940,14 +4347,14 @@ export default function Home() {
             </div>
 
             <div className="viewer-body">
-              {isProtectedFile && <SecurityWatermark label={subData?.code || 'دفتري'} />}
+              {isProtectedFile && <SecurityWatermark 'دفتري'} label="{subData?.code" ||/>}
 
               {isLocalPdf && activeFile.blob ? (
-                <OfflinePdfCanvasViewer blob={activeFile.blob} protectedMode={isProtectedFile} />
+                <OfflinePdfCanvasViewer blob="{activeFile.blob}" protectedMode="{isProtectedFile}"/>
               ) : isLocalOffice && activeFile.blob ? (
-                <OfflineOfficeViewer blob={activeFile.blob} fileName={activeFile.name} />
+                <OfflineOfficeViewer blob="{activeFile.blob}" fileName="{activeFile.name}"/>
               ) : isLocalText && activeFile.blob ? (
-                <OfflineTextViewer blob={activeFile.blob} protectedMode={isProtectedFile} />
+                <OfflineTextViewer blob="{activeFile.blob}" isAi="{Boolean(activeFile.aiGenerated)}" protectedMode="{isProtectedFile}"/>
               ) : isLocalAudio ? (
                 <div className="viewer-center">
                   <div style={{ fontSize: 68 }}>🎧</div>
@@ -4939,14 +5346,14 @@ export default function Home() {
                       onCut={(e) => e.preventDefault()}
                       onContextMenu={(e) => e.preventDefault()}
                     >
-                      <SecurityWatermark label={subData?.code || 'دفتري'} />
+                      <SecurityWatermark 'دفتري'} label="{subData?.code" ||/>
 
                       <div
                         style={{
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
-                          marginBottom: 12,
+                          marginBottom: 14,
                           paddingBottom: 10,
                           borderBottom: '1px solid var(--border)',
                           gap: 8,
@@ -4969,7 +5376,9 @@ export default function Home() {
                           </button>
                         )}
                       </div>
-                      <div style={{ position: 'relative', zIndex: 1 }}>{aiResponse}</div>
+                      <div style={{ position: 'relative', zIndex: 1 }}>
+                        <FormattedAiContent content="{aiResponse}"/>
+                      </div>
                     </div>
                   )}
                 </>
