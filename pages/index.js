@@ -13,6 +13,26 @@ const DAILY_AI_LIMIT = 5;
 const GITHUB_LIBRARY_API = 'https://api.github.com/repos/ahmedmry547-crypto/easy/contents/pdfs';
 const LIBRARY_CACHE_TTL = 10 * 60 * 1000;
 
+// إخفاء مجلدات الترم التاني مؤقتاً (في الترم التاني غيّر true إلى false لإظهارها)
+const HIDE_SECOND_SEMESTER = true;
+const SECOND_SEM_REGEX =
+  /(2nd\s*semester|second\s*semester|semester\s*2|الترم\s*(الثاني|التاني)|ترم\s*(ثاني|تاني|2))/i;
+
+function isBlockedSecondSem(name = '') {
+  return HIDE_SECOND_SEMESTER && SECOND_SEM_REGEX.test(String(name || ''));
+}
+
+function filterAllowedNodes(nodes = []) {
+  if (!HIDE_SECOND_SEMESTER) return nodes || [];
+  return (nodes || [])
+    .filter((n) => !isBlockedSecondSem(n.name || n.title || ''))
+    .map((n) =>
+      Array.isArray(n.children)
+        ? { ...n, children: filterAllowedNodes(n.children) }
+        : n
+    );
+}
+
 function getOrCreateDeviceId() {
   if (typeof window === 'undefined') return 'ssr_device';
   try {
@@ -130,6 +150,7 @@ function rebuildStackFromNames(treeNodes, savedNames = []) {
 function flattenAiFiles(nodes, pathPrefix = '') {
   let list = [];
   for (const node of nodes || []) {
+    if (isBlockedSecondSem(node.name)) continue;
     if (node.type === 'folder') {
       const nextPath = pathPrefix ? `${pathPrefix} / ${node.name}` : node.name;
       list = list.concat(flattenAiFiles(node.children || [], nextPath));
@@ -1439,7 +1460,9 @@ export default function Home() {
             Array.isArray(parsed.items) &&
             parsed.items.length > 0
           ) {
-            return parsed.items.filter((it) => !it.name?.includes('فيديوهات'));
+            return parsed.items.filter(
+              (it) => !it.name?.includes('فيديوهات') && !isBlockedSecondSem(it.name)
+            );
           }
         }
       } catch (e) {}
@@ -1470,6 +1493,7 @@ export default function Home() {
       .filter((entry) => {
         if (entry.name.startsWith('.')) return false;
         if (entry.name.includes('فيديوهات')) return false;
+        if (isBlockedSecondSem(entry.name)) return false;
         if (entry.type === 'dir') return true;
         return entry.type === 'file' && entry.name.toLowerCase().endsWith('.pdf');
       })
@@ -1520,7 +1544,9 @@ export default function Home() {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed.items)) {
-            const cleanItems = parsed.items.filter((it) => !it.name?.includes('فيديوهات'));
+            const cleanItems = parsed.items.filter(
+              (it) => !it.name?.includes('فيديوهات') && !isBlockedSecondSem(it.name)
+            );
             if (pushToStack) {
               setLibraryStack((prev) => [...prev, { name: targetName, path: targetPath, items: cleanItems }]);
             } else {
@@ -1640,7 +1666,7 @@ export default function Home() {
             Array.isArray(parsed.items) &&
             parsed.items.length > 0
           ) {
-            return parsed.items;
+            return parsed.items.filter((it) => !isBlockedSecondSem(it.name));
           }
         }
       } catch (e) {}
@@ -1689,6 +1715,7 @@ export default function Home() {
     const folderItems = rawList
       .filter((entry) => {
         if (entry.name.startsWith('.') || entry.type !== 'dir') return false;
+        if (isBlockedSecondSem(entry.name)) return false;
         if (path === 'pdfs') return entry.name.includes('فيديوهات');
         return true;
       })
@@ -1752,14 +1779,14 @@ export default function Home() {
         if (Array.isArray(data)) merged = merged.concat(data);
       }
 
-      const sorted = sortTree(merged);
+      const sorted = sortTree(filterAllowedNodes(merged));
       setTree(sorted);
       localStorage.setItem('daftary_tree_cache', JSON.stringify(sorted));
       setIsOfflineMode(false);
       if (manual) showToast('تم تحديث أحدث المحاضرات من الدرايف!', 'success');
     } catch (e) {
       const cached = localStorage.getItem('daftary_tree_cache');
-      if (cached) setTree(sortTree(JSON.parse(cached)));
+      if (cached) setTree(sortTree(filterAllowedNodes(JSON.parse(cached))));
       setIsOfflineMode(true);
       setActiveTab('downloads');
       if (manual) showToast('لا يوجد إنترنت — تم فتح قسم التنزيلات', 'warn');
@@ -1857,7 +1884,9 @@ export default function Home() {
               if (raw) {
                 const parsed = JSON.parse(raw);
                 if (Array.isArray(parsed.items)) {
-                  cachedItems = parsed.items.filter((it) => !it.name?.includes('فيديوهات'));
+                  cachedItems = parsed.items.filter(
+                    (it) => !it.name?.includes('فيديوهات') && !isBlockedSecondSem(it.name)
+                  );
                 }
               }
             } catch (e) {}
@@ -1875,7 +1904,9 @@ export default function Home() {
               const raw = localStorage.getItem(`daftary_gh_vid_${s.path}`);
               if (raw) {
                 const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed.items)) cachedItems = parsed.items;
+                if (Array.isArray(parsed.items)) {
+                  cachedItems = parsed.items.filter((it) => !isBlockedSecondSem(it.name));
+                }
               }
             } catch (e) {}
             return { name: s.name, path: s.path, items: cachedItems };
@@ -1888,7 +1919,7 @@ export default function Home() {
 
     const cached = localStorage.getItem('daftary_tree_cache');
     if (cached) {
-      const parsed = sortTree(JSON.parse(cached));
+      const parsed = sortTree(filterAllowedNodes(JSON.parse(cached)));
       setTree(parsed);
       setStack(rebuildStackFromNames(parsed, savedDrivePath));
       setLoading(false);
@@ -2510,7 +2541,7 @@ export default function Home() {
   const current = stack[stack.length - 1] || { name: 'الرئيسية', children: [] };
 
   const { foldersCount, filesCount, filtered } = useMemo(() => {
-    const children = current.children || [];
+    const children = (current.children || []).filter((i) => !isBlockedSecondSem(i.name));
     const fCount = children.filter((i) => i.type === 'folder').length;
     const dCount = children.filter((i) => i.type === 'file').length;
     const list = children.filter((item) => {
@@ -2534,6 +2565,7 @@ export default function Home() {
     return (currentLibrary.items || []).filter(
       (item) =>
         !item.name?.includes('فيديوهات') &&
+        !isBlockedSecondSem(item.name) &&
         item.name.toLowerCase().includes(librarySearch.toLowerCase())
     );
   }, [currentLibrary, librarySearch]);
@@ -2550,8 +2582,10 @@ export default function Home() {
 
   const currentVideos = videosStack[videosStack.length - 1] || { name: 'الفيديوهات', path: 'pdfs', items: [] };
   const filteredVideosItems = useMemo(() => {
-    return (currentVideos.items || []).filter((item) =>
-      item.name.toLowerCase().includes(videosSearch.toLowerCase())
+    return (currentVideos.items || []).filter(
+      (item) =>
+        !isBlockedSecondSem(item.name) &&
+        item.name.toLowerCase().includes(videosSearch.toLowerCase())
     );
   }, [currentVideos, videosSearch]);
 
@@ -2767,7 +2801,7 @@ export default function Home() {
       </Head>
 
       <style jsx global>{`
-- {
+        * {
           box-sizing: border-box;
           margin: 0;
           padding: 0;
@@ -4041,7 +4075,7 @@ export default function Home() {
 
               <div className="chips">
                 {[
-                  { id: 'all', label: `الكل (${(current.children || []).length})` },
+                  { id: 'all', label: `الكل (${foldersCount + filesCount})` },
                   { id: 'folder', label: `المجلدات (${foldersCount})` },
                   { id: 'file', label: `الملفات (${filesCount})` },
                 ].map((tab) => (
