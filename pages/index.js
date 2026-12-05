@@ -3261,6 +3261,7 @@ export default function Home() {
   }, [currentVideos, videosSearch]);
 
   const navigateVideosTo = (index) => {
+
     const nextStack = videosStack.slice(0, index + 1);
     setVideosStack(nextStack);
     setVideosSearch('');
@@ -3269,7 +3270,152 @@ export default function Home() {
       loadVideosFolder({ name: target.name, path: target.path }, false, false);
     }
   };
+  const [showNotifPanel, setShowNotifPanel] = useState(false);
+  const [notifPerm, setNotifPerm] = useState('default');
 
+  useEffect(() => {
+    try {
+      if (typeof window !== 'undefined' && 'Notification' in window) {
+        setNotifPerm(Notification.permission);
+      }
+    } catch (_) { }
+  }, []);
+
+  const smartReport = useMemo(() => {
+    const rootChildren = stack[0]?.children || [];
+    let totalFiles = 0;
+    let doneFiles = 0;
+    const pendingSubjects = [];
+
+    const collectFiles = (nodes, bucket) => {
+      (nodes || []).forEach((n) => {
+        if (n.type === 'folder') {
+          collectFiles(n.children, bucket);
+        } else {
+          bucket.push(n);
+        }
+      });
+    };
+
+    rootChildren.forEach((node) => {
+      if (node.type === 'folder') {
+        const files = [];
+        collectFiles(node.children, files);
+        const done = files.filter((f) => completedIds[f.id]).length;
+        const remaining = files.length - done;
+        totalFiles += files.length;
+        doneFiles += done;
+        if (remaining > 0) {
+          const nextItem = files.find((f) => !completedIds[f.id]);
+          pendingSubjects.push({
+            id: node.id,
+            name: node.name,
+            total: files.length,
+            done,
+            remaining,
+            nextItem,
+          });
+        }
+      } else {
+        totalFiles += 1;
+        if (completedIds[node.id]) doneFiles += 1;
+      }
+    });
+
+    pendingSubjects.sort((a, b) => b.remaining - a.remaining);
+
+    const minsToday = Math.floor(dailyStudySec / 60);
+    const items = [];
+
+    if (minsToday < 10) {
+      items.push({
+        id: 'status-start',
+        type: 'status',
+        title: 'وضعك النهاردة ⏱️',
+        body: `ذاكرت ${formatArNum(minsToday)} دقيقة لحد دلوقتي، وأنجزت ${formatArNum(doneFiles)} من أصل ${formatArNum(totalFiles)} محاضرة. ابدأ جلسة 25 دقيقة عشان تسخّن!`,
+      });
+    } else {
+      items.push({
+        id: 'status-good',
+        type: 'status',
+        title: 'عاش على مجهودك 🔥',
+        body: `ذاكرت النهاردة ${formatArNum(minsToday)} دقيقة (${formatArNum(pomoDoneCount)} جلسات تركيز)، ومخلّص ${formatArNum(doneFiles)} من ${formatArNum(totalFiles)} محاضرة.`,
+      });
+    }
+
+    pendingSubjects.slice(0, 4).forEach((sub) => {
+      items.push({
+        id: `sub-${sub.id}`,
+        type: 'task',
+        title: `وراك ${formatArNum(sub.remaining)} ملفات في «${sub.name}» 📚`,
+        body: sub.nextItem ? `الخطوة الجاية المقترحة: ${sub.nextItem.name}` : 'كمّل باقي محاضرات المادة',
+        nextItem: sub.nextItem,
+      });
+    });
+
+    if (totalFiles > 0 && pendingSubjects.length === 0) {
+      items.push({
+        id: 'all-done',
+        type: 'status',
+        title: 'بطل الدفعة 🏆',
+        body: 'أنت مخلّص كل المحاضرات المتاحة حالياً! راجع بالـ كويز السريع عشان تثبّت المعلومات.',
+      });
+    }
+
+    return { totalFiles, doneFiles, minsToday, pendingSubjects, items };
+  }, [stack, completedIds, dailyStudySec, pomoDoneCount]);
+
+  const sendSystemNotification = (title, body) => {
+    try {
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        new Notification(title, { body });
+      }
+    } catch (_) { }
+  };
+
+  const requestBrowserNotifications = async () => {
+    try {
+      if (typeof window === 'undefined' || !('Notification' in window)) {
+        showToast('المتصفح ده مش بيدعم إشعارات الشاشة', 'warn');
+        return;
+      }
+      const res = await Notification.requestPermission();
+      setNotifPerm(res);
+      if (res === 'granted') {
+        showToast('🔔 تم تفعيل إشعارات المساعد الذكي بنجاح', 'ok');
+        const firstTask = smartReport.pendingSubjects[0];
+        sendSystemNotification(
+          'دفتري • المساعد الذكي 🤖',
+          firstTask
+            ? `ذاكرت ${smartReport.minsToday} دقيقة النهاردة، ولسه وراك ${firstTask.remaining} ملفات في ${firstTask.name}`
+            : `ذاكرت ${smartReport.minsToday} دقيقة النهاردة — استمر يا بطل!`
+        );
+      } else {
+        showToast('تم رفض إذن الإشعارات من المتصفح', 'warn');
+      }
+    } catch (_) { }
+  };
+
+  useEffect(() => {
+    if (!smartReport.totalFiles) return;
+    const timer = setTimeout(() => {
+      try {
+        const today = getTodayStr();
+        const key = `daftary_ai_nudge_${today}`;
+        if (localStorage.getItem(key)) return;
+        localStorage.setItem(key, '1');
+
+        const firstTask = smartReport.pendingSubjects[0];
+        const msg = firstTask
+          ? `🤖 أنت مخلّص ${formatArNum(smartReport.doneFiles)}/${formatArNum(smartReport.totalFiles)} ملف، ولسه وراك ${formatArNum(firstTask.remaining)} في «${firstTask.name}»`
+          : `🤖 عاش! ذاكرت ${formatArNum(smartReport.minsToday)} دقيقة النهاردة ومخلّص كل ملفاتك`;
+
+        showToast(msg, 'ok');
+        sendSystemNotification('دفتري • تقريرك اليومي', msg);
+      } catch (_) { }
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [smartReport.totalFiles]);
   const currentFolderObj = savedFolders.find((f) => f.id === currentOfflineFolder);
   const visibleOfflineFolders = useMemo(
     () =>
@@ -6282,6 +6428,38 @@ export default function Home() {
               <button
                 type="button"
                 className="icon-btn"
+                onClick={() => setShowNotifPanel(true)}
+                aria-label="إشعارات المساعد الذكي"
+                title="إشعارات المساعد الذكي"
+                style={{ position: 'relative' }}
+              >
+                <span style={{ fontSize: '16px', lineHeight: 1 }}>🔔</span>
+                {smartReport.items.length > 0 && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: '3px',
+                      right: '3px',
+                      minWidth: '16px',
+                      height: '16px',
+                      padding: '0 4px',
+                      borderRadius: '999px',
+                      background: '#ef4444',
+                      color: '#ffffff',
+                      fontSize: '10px',
+                      fontWeight: 800,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {smartReport.items.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
                 onClick={() => setShowGuideModal(true)}
                 aria-label="دليل الاستخدام"
                 title="إزاي تستخدم دفتري؟"
@@ -6476,6 +6654,134 @@ export default function Home() {
             </div>
           </div>
         </div>
+        {showNotifPanel && (
+          <div
+            onClick={() => setShowNotifPanel(false)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(2, 6, 23, 0.78)',
+              backdropFilter: 'blur(6px)',
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              dir="rtl"
+              style={{
+                width: '100%',
+                maxWidth: '460px',
+                maxHeight: '84vh',
+                overflowY: 'auto',
+                background: dark ? '#0f172a' : '#ffffff',
+                color: dark ? '#f8fafc' : '#0f172a',
+                border: dark ? '1px solid rgba(148, 163, 184, 0.22)' : '1px solid #e2e8f0',
+                borderRadius: '20px',
+                padding: '20px',
+                boxShadow: '0 20px 45px rgba(0, 0, 0, 0.45)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+                <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800 }}>
+                  🤖 إشعارات المساعد الذكي
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowNotifPanel(false)}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'inherit',
+                    fontSize: '20px',
+                    cursor: 'pointer',
+                    padding: '4px 8px',
+                  }}
+                  aria-label="إغلاق"
+                >
+                  ×
+                </button>
+              </div>
+
+              {notifPerm !== 'granted' && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '12px',
+                    background: 'rgba(37, 99, 235, 0.14)',
+                    border: '1px solid rgba(59, 130, 246, 0.35)',
+                    marginBottom: '14px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <span style={{ fontSize: '12.5px' }}>فعّل إشعارات الشاشة عشان يوصلك تنبيه باللي وراك</span>
+                  <button
+                    type="button"
+                    onClick={requestBrowserNotifications}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: '9px',
+                      border: 'none',
+                      background: '#2563eb',
+                      color: '#fff',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    تفعيل الإشعارات 🔔
+                  </button>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                {smartReport.items.map((n) => (
+                  <div
+                    key={n.id}
+                    style={{
+                      padding: '12px 14px',
+                      borderRadius: '14px',
+                      background: dark ? 'rgba(30, 41, 59, 0.72)' : '#f8fafc',
+                      border: dark ? '1px solid rgba(148, 163, 184, 0.15)' : '1px solid #e2e8f0',
+                    }}
+                  >
+                    <strong style={{ display: 'block', fontSize: '14px', marginBottom: '4px' }}>{n.title}</strong>
+                    <p style={{ margin: 0, fontSize: '12.5px', opacity: 0.88, lineHeight: 1.55 }}>{n.body}</p>
+                    {n.nextItem && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowNotifPanel(false);
+                          handleOpenFile(n.nextItem, false);
+                        }}
+                        style={{
+                          marginTop: '9px',
+                          padding: '6px 12px',
+                          borderRadius: '9px',
+                          border: 'none',
+                          background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                          color: '#ffffff',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        افتح المحاضرة وابدأ دلوقتي ←
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
         {showGuideModal && (
           <div
             onClick={() => setShowGuideModal(false)}
