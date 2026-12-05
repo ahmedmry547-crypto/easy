@@ -1681,7 +1681,49 @@ function Icon({ name, size = 20, className = '', strokeWidth = 1.8 }) {
     </svg>
   );
 }
+function TypedAiContent({ content }) {
+  const [shownLen, setShownLen] = useState(0);
 
+  useEffect(() => {
+    if (!content) {
+      setShownLen(0);
+      return;
+    }
+    setShownLen(0);
+    const step = Math.max(16, Math.ceil(content.length / 90));
+    const timer = setInterval(() => {
+      setShownLen((prev) => {
+        if (prev + step >= content.length) {
+          clearInterval(timer);
+          return content.length;
+        }
+        return prev + step;
+      });
+    }, 16);
+    return () => clearInterval(timer);
+  }, [content]);
+
+  const isTyping = Boolean(content) && shownLen < content.length;
+  const visibleText = isTyping ? content.slice(0, shownLen) : content;
+
+  return (
+    <>
+      {isTyping && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '10px' }}>
+          <button
+            type="button"
+            className="btn"
+            style={{ padding: '4px 10px', fontSize: '12px' }}
+            onClick={() => setShownLen(content.length)}
+          >
+            إظهار الكامل فوراً
+          </button>
+        </div>
+      )}
+      <FormattedAiContent content={visibleText} />
+    </>
+  );
+}
 
 export default function Home() {
   const [tree, setTree] = useState([]);
@@ -7011,7 +7053,7 @@ export default function Home() {
                             )}
                           </div>
                           <div className="sheet-body">
-                            <FormattedAiContent content={aiResponse} />
+                            <TypedAiContent content={aiResponse} />
                           </div>
                         </div>
                       ) : (
