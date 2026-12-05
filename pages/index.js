@@ -371,11 +371,11 @@ const AI_ACTION_LABELS = {
 };
 
 const AI_KIND_TAGS = {
-  summary: { tag: 'ملخص', icon: '📘', color: '#38bdf8' },
-  explain: { tag: 'شرح', icon: '💡', color: '#fbbf24' },
-  quiz: { tag: 'كويز', icon: '❓', color: '#c084fc' },
-  exam: { tag: 'امتحان', icon: '📝', color: '#fb7185' },
-  custom: { tag: 'سؤال', icon: '💬', color: '#a78bfa' },
+  summary: { tag: 'ملخص', icon: '📘', color: '#0284c7' },
+  explain: { tag: 'شرح', icon: '💡', color: '#d97706' },
+  quiz: { tag: 'كويز', icon: '❓', color: '#0d9488' },
+  exam: { tag: 'امتحان', icon: '📝', color: '#e11d48' },
+  custom: { tag: 'سؤال', icon: '💬', color: '#2563eb' },
 };
 
 const ALLOWED_UPLOAD_EXT = /\.(pdf|txt|pptx?|docx?|xlsx?|mp3|wav|m4a|ogg|png|jpe?g|webp|mp4|webm|mkv)$/i;
@@ -396,15 +396,15 @@ function sanitizeFileName(name = '') {
 
 function getFileIcon(name = '') {
   const lower = name.toLowerCase();
-  if (lower.endsWith('.pdf')) return { icon: '📕', label: 'ملف PDF', color: '#fb7185' };
-  if (lower.match(/\.(pptx|ppt)$/)) return { icon: '📽️', label: 'عرض تقديمي PowerPoint', color: '#f97316' };
-  if (lower.match(/\.(xlsx|xls)$/)) return { icon: '📊', label: 'ملف إكسيل Excel', color: '#10b981' };
-  if (lower.match(/\.(docx|doc)$/)) return { icon: '📘', label: 'مستند وورد Word', color: '#3b82f6' };
-  if (lower.match(/\.(mp3|wav|m4a|ogg)$/)) return { icon: '🎧', label: 'تسجيل صوتي', color: '#c084fc' };
-  if (lower.match(/\.(jpg|jpeg|png|webp)$/)) return { icon: '🖼️', label: 'صورة / سبورة', color: '#34d399' };
-  if (lower.match(/\.(mp4|mkv|webm)$/)) return { icon: '🎬', label: 'فيديو شرح', color: '#fbbf24' };
-  if (lower.endsWith('.txt')) return { icon: '📝', label: 'ملف نصي', color: '#38bdf8' };
-  return { icon: '📄', label: 'ملف دراسي', color: '#38bdf8' };
+  if (lower.endsWith('.pdf')) return { icon: '📕', label: 'ملف PDF', color: '#e11d48' };
+  if (lower.match(/\.(pptx|ppt)$/)) return { icon: '📽️', label: 'عرض تقديمي PowerPoint', color: '#ea580c' };
+  if (lower.match(/\.(xlsx|xls)$/)) return { icon: '📊', label: 'ملف إكسيل Excel', color: '#059669' };
+  if (lower.match(/\.(docx|doc)$/)) return { icon: '📘', label: 'مستند وورد Word', color: '#2563eb' };
+  if (lower.match(/\.(mp3|wav|m4a|ogg)$/)) return { icon: '🎧', label: 'تسجيل صوتي', color: '#0d9488' };
+  if (lower.match(/\.(jpg|jpeg|png|webp)$/)) return { icon: '🖼️', label: 'صورة / سبورة', color: '#10b981' };
+  if (lower.match(/\.(mp4|mkv|webm)$/)) return { icon: '🎬', label: 'فيديو شرح', color: '#d97706' };
+  if (lower.endsWith('.txt')) return { icon: '📝', label: 'ملف نصي', color: '#0284c7' };
+  return { icon: '📄', label: 'ملف دراسي', color: '#0d9488' };
 }
 
 function guessMime(name = '') {
@@ -441,7 +441,7 @@ function triggerDeviceDownload(blob, fileName) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-// ===== مُنسّق ردود المساعد الذكي (يحول Markdown لعناوين ونقط وصناديق منظمة بدون أي رموز) =====
+// ===== مُنسّق ردود المساعد الذكي =====
 function renderInlineMarkdown(text = '') {
   const str = String(text || '');
   const tokenRegex = /(`[^`]+`|\*\*[^*]+?\*\*|\*(?!\s)[^*]+?(?<!\s)\*)/g;
@@ -515,7 +515,6 @@ function FormattedAiContent({ content = '' }) {
         continue;
       }
 
-      // 1. بلوك كود برمجي ```
       if (trimmed.startsWith('```')) {
         const codeLines = [];
         i++;
@@ -528,14 +527,12 @@ function FormattedAiContent({ content = '' }) {
         continue;
       }
 
-      // 2. خط فاصل ---
       if (/^([-*_])\1{2,}$/.test(trimmed)) {
         out.push({ type: 'hr' });
         i++;
         continue;
       }
 
-      // 3. عناوين # / ## / ### / ####
       const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
       if (headingMatch) {
         out.push({
@@ -547,7 +544,6 @@ function FormattedAiContent({ content = '' }) {
         continue;
       }
 
-      // 4. تحويل أي جدول Markdown تلقائياً لبطاقات رأسية منظمة (بدون شرط | أفقية)
       if (line.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
         const headers = parseTableRow(line).map((h) => h.replace(/\*\*/g, '').trim());
         i += 2;
@@ -574,7 +570,6 @@ function FormattedAiContent({ content = '' }) {
         continue;
       }
 
-      // 5. اقتباس / قاعدة مهمة >
       if (trimmed.startsWith('>')) {
         const qLines = [];
         while (i < lines.length && lines[i].trim().startsWith('>')) {
@@ -585,7 +580,6 @@ function FormattedAiContent({ content = '' }) {
         continue;
       }
 
-      // 6. قائمة نقطية (- أو * أو •)
       if (/^\s*[-*•]\s+/.test(line)) {
         const items = [];
         while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
@@ -598,7 +592,6 @@ function FormattedAiContent({ content = '' }) {
         continue;
       }
 
-      // 7. قائمة مرقمة (1. / 2.)
       if (/^\s*\d+[.)]\s+/.test(line)) {
         const items = [];
         while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
@@ -610,7 +603,6 @@ function FormattedAiContent({ content = '' }) {
         continue;
       }
 
-      // 8. فقرة نصية عادية
       out.push({ type: 'p', text: trimmed });
       i++;
     }
@@ -763,17 +755,17 @@ function OfflineTextViewer({ blob, protectedMode = false, isAi = false }) {
       style={{
         flex: 1,
         overflow: 'auto',
-        padding: '18px 16px 50px',
-        background: '#060914',
-        color: '#f4f6ff',
+        padding: '20px 16px 56px',
+        background: '#0E1116',
+        color: '#F0F3F6',
         fontSize: 15,
         lineHeight: 1.9,
         WebkitOverflowScrolling: 'touch',
       }}
     >
-      <div style={{ maxWidth: 740, margin: '0 auto' }}>
+      <div style={{ maxWidth: 720, margin: '0 auto' }}>
         {isAi ? (
-          <FormattedAiContent content="{cleanedAiText}"/>
+          <FormattedAiContent content={cleanedAiText} />
         ) : (
           <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{text}</div>
         )}
@@ -782,7 +774,6 @@ function OfflineTextViewer({ blob, protectedMode = false, isAi = false }) {
   );
 }
 
-// ===== عارض احتياطي لملفات الأوفيس المرفوعة محلياً من الجهاز =====
 function OfflineOfficeViewer({ blob, fileName = '' }) {
   const [status, setStatus] = useState('جاري تجهيز الملف للعرض...');
   const [mode, setMode] = useState('');
@@ -952,8 +943,8 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
   if (status) {
     return (
       <div className="viewer-center" style={{ textAlign: 'center' }}>
-        <div style={{ fontSize: 46 }}>📄</div>
-        <p style={{ color: '#cbd5ff', fontWeight: 700, maxWidth: 360, lineHeight: 1.8 }}>{status}</p>
+        <div style={{ fontSize: 44 }}>📄</div>
+        <p style={{ color: '#cbd5e1', fontWeight: 600, maxWidth: 360, lineHeight: 1.8 }}>{status}</p>
       </div>
     );
   }
@@ -966,24 +957,24 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
           flex: 1,
           overflow: 'auto',
           padding: '16px 14px 60px',
-          background: '#060914',
+          background: '#0E1116',
           WebkitOverflowScrolling: 'touch',
         }}
       >
-        <div style={{ maxWidth: 760, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ maxWidth: 740, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
           {slides.length === 0 ? (
-            <p style={{ color: '#94a3b8', textAlign: 'center', marginTop: 40 }}>لا توجد شرائح قابلة للعرض.</p>
+            <p style={{ color: '#8B949E', textAlign: 'center', marginTop: 40 }}>لا توجد شرائح قابلة للعرض.</p>
           ) : (
             slides.map((sl) => (
               <div
                 key={sl.num}
                 style={{
                   background: '#ffffff',
-                  color: '#141833',
-                  borderRadius: 16,
+                  color: '#111827',
+                  borderRadius: 12,
                   padding: '20px 18px',
-                  boxShadow: '0 8px 26px rgba(0,0,0,0.45)',
-                  borderTop: '4px solid #7c3aed',
+                  boxShadow: '0 4px 16px rgba(0,0,0,0.28)',
+                  borderTop: '3px solid #0F766E',
                 }}
               >
                 <div
@@ -996,8 +987,8 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
                     paddingBottom: 8,
                     borderBottom: '1px solid #e5e7eb',
                     fontSize: 12,
-                    fontWeight: 800,
-                    color: '#6d28d9',
+                    fontWeight: 700,
+                    color: '#0F766E',
                   }}
                 >
                   <span>
@@ -1006,7 +997,7 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
                   <span>PowerPoint</span>
                 </div>
 
-                <h3 dir="auto" style={{ fontSize: 18, fontWeight: 900, marginBottom: 10, lineHeight: 1.5 }}>
+                <h3 dir="auto" style={{ fontSize: 18, fontWeight: 700, marginBottom: 10, lineHeight: 1.5 }}>
                   {sl.title}
                 </h3>
 
@@ -1034,7 +1025,7 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                       <tbody>
                         {tbl.map((row, rIdx) => (
-                          <tr key={rIdx} style={{ background: rIdx === 0 ? '#f3f4fb' : '#fff' }}>
+                          <tr key={rIdx} style={{ background: rIdx === 0 ? '#f0fdfa' : '#fff' }}>
                             {row.map((cell, cIdx) => (
                               <td
                                 key={cIdx}
@@ -1042,7 +1033,7 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
                                 style={{
                                   border: '1px solid #d1d5db',
                                   padding: '7px 10px',
-                                  fontWeight: rIdx === 0 ? 800 : 500,
+                                  fontWeight: rIdx === 0 ? 700 : 400,
                                 }}
                               >
                                 {cell}
@@ -1062,7 +1053,7 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
                         key={imIdx}
                         src={src}
                         alt={`slide-${sl.num}-img-${imIdx}`}
-                        style={{ maxWidth: '100%', borderRadius: 10, border: '1px solid #e5e7eb' }}
+                        style={{ maxWidth: '100%', borderRadius: 8, border: '1px solid #e5e7eb' }}
                       />
                     ))}
                   </div>
@@ -1083,7 +1074,7 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
           flex: 1,
           overflow: 'auto',
           padding: '16px 12px 60px',
-          background: '#060914',
+          background: '#0E1116',
           WebkitOverflowScrolling: 'touch',
         }}
       >
@@ -1091,13 +1082,13 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
           className="docx-paper"
           dangerouslySetInnerHTML={{ __html: docxHtml }}
           style={{
-            maxWidth: 760,
+            maxWidth: 740,
             margin: '0 auto',
             background: '#ffffff',
-            color: '#141833',
-            borderRadius: 14,
+            color: '#111827',
+            borderRadius: 12,
             padding: '24px 20px',
-            boxShadow: '0 8px 26px rgba(0,0,0,0.45)',
+            boxShadow: '0 4px 16px rgba(0,0,0,0.28)',
             fontSize: 15,
             lineHeight: 1.85,
             overflowX: 'auto',
@@ -1116,7 +1107,7 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
-          background: '#060914',
+          background: '#0E1116',
         }}
       >
         {sheets.length > 1 && (
@@ -1126,8 +1117,8 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
               display: 'flex',
               gap: 8,
               padding: '10px 14px',
-              background: '#11162e',
-              borderBottom: '1px solid rgba(255,255,255,0.09)',
+              background: '#161B22',
+              borderBottom: '1px solid rgba(255,255,255,0.08)',
               overflowX: 'auto',
             }}
           >
@@ -1139,12 +1130,12 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
                   padding: '6px 14px',
                   borderRadius: 999,
                   border: 'none',
-                  fontWeight: 800,
+                  fontWeight: 600,
                   fontSize: 12,
                   cursor: 'pointer',
                   whiteSpace: 'nowrap',
-                  background: idx === activeSheetIdx ? 'linear-gradient(135deg, #7c3aed, #06b6d4)' : 'rgba(255,255,255,0.08)',
-                  color: '#fff',
+                  background: idx === activeSheetIdx ? '#2DD4BF' : 'rgba(255,255,255,0.07)',
+                  color: idx === activeSheetIdx ? '#06201E' : '#F0F3F6',
                 }}
               >
                 📊 {sh.name}
@@ -1164,17 +1155,17 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
         >
           <div
             style={{
-              maxWidth: 920,
+              maxWidth: 900,
               margin: '0 auto',
               background: '#ffffff',
-              color: '#141833',
-              borderRadius: 14,
+              color: '#111827',
+              borderRadius: 12,
               overflowX: 'auto',
-              boxShadow: '0 8px 26px rgba(0,0,0,0.45)',
+              boxShadow: '0 4px 16px rgba(0,0,0,0.28)',
             }}
           >
             {activeSheet.rows.length === 0 ? (
-              <p style={{ padding: 24, textAlign: 'center', color: '#6b7194' }}>هذا الشيت فارغ.</p>
+              <p style={{ padding: 24, textAlign: 'center', color: '#5B6472' }}>هذا الشيت فارغ.</p>
             ) : (
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13.5 }}>
                 <tbody>
@@ -1182,7 +1173,7 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
                     <tr
                       key={rIdx}
                       style={{
-                        background: rIdx === 0 ? '#ede9fe' : rIdx % 2 === 0 ? '#ffffff' : '#f8fafc',
+                        background: rIdx === 0 ? '#f0fdfa' : rIdx % 2 === 0 ? '#ffffff' : '#f8fafc',
                       }}
                     >
                       {row.map((cell, cIdx) => (
@@ -1191,7 +1182,7 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
                           style={{
                             border: '1px solid #d1d5db',
                             padding: '9px 12px',
-                            fontWeight: rIdx === 0 ? 800 : 500,
+                            fontWeight: rIdx === 0 ? 700 : 400,
                             whiteSpace: 'nowrap',
                           }}
                         >
@@ -1216,8 +1207,8 @@ function OfflineOfficeViewer({ blob, fileName = '' }) {
         flex: 1,
         overflow: 'auto',
         padding: '18px 16px 40px',
-        background: '#060914',
-        color: '#f4f6ff',
+        background: '#0E1116',
+        color: '#F0F3F6',
         fontSize: 15,
         lineHeight: 1.9,
         whiteSpace: 'pre-wrap',
@@ -1319,9 +1310,9 @@ function OfflinePdfCanvasViewer({ blob, protectedMode = false }) {
         const arrayBuffer = await blob.arrayBuffer();
         const pdf = await window.pdfjsLib.getDocument({
           data: arrayBuffer,
-          cMapUrl: '[https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/](https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/)',
+          cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
           cMapPacked: true,
-          standardFontDataUrl: '[https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/](https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/)',
+          standardFontDataUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/',
           disableFontFace: false,
           useSystemFonts: true,
         }).promise;
@@ -1355,10 +1346,10 @@ function OfflinePdfCanvasViewer({ blob, protectedMode = false }) {
           canvas.style.width = '100%';
           canvas.style.height = 'auto';
           canvas.style.display = 'block';
-          canvas.style.borderRadius = '10px';
+          canvas.style.borderRadius = '8px';
           canvas.style.marginBottom = '12px';
           canvas.style.background = '#fff';
-          canvas.style.boxShadow = '0 6px 20px rgba(0,0,0,0.45)';
+          canvas.style.boxShadow = '0 4px 14px rgba(0,0,0,0.35)';
 
           innerRef.current.appendChild(canvas);
           layout(zoomRef.current);
@@ -1610,7 +1601,7 @@ export default function Home() {
         triggerBlackout();
         try {
           navigator.clipboard?.writeText('');
-        } catch (err) {}
+        } catch (err) { }
       }
     };
 
@@ -1631,14 +1622,14 @@ export default function Home() {
     setToast({ msg, type, closing: false });
     toastTimerRef.current = setTimeout(() => {
       setToast((prev) => (prev ? { ...prev, closing: true } : null));
-      toastTimerRef.current = setTimeout(() => setToast(null), 350);
+      toastTimerRef.current = setTimeout(() => setToast(null), 300);
     }, duration);
   };
 
   const dismissToast = () => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast((prev) => (prev ? { ...prev, closing: true } : null));
-    toastTimerRef.current = setTimeout(() => setToast(null), 250);
+    toastTimerRef.current = setTimeout(() => setToast(null), 220);
   };
 
   const saveSubToStorage = (obj) => {
@@ -1646,7 +1637,7 @@ export default function Home() {
     try {
       if (obj) localStorage.setItem(SUB_STORAGE_KEY, JSON.stringify(obj));
       else localStorage.removeItem(SUB_STORAGE_KEY);
-    } catch (e) {}
+    } catch (e) { }
   };
 
   const handleActivateCode = async (e) => {
@@ -1712,7 +1703,7 @@ export default function Home() {
           saveSubToStorage({ ...storedObj, expiresAt: Number(data.expiresAt) });
         }
       }
-    } catch (e) {}
+    } catch (e) { }
   };
 
   const loadOfflineVault = async (validateFolder = false) => {
@@ -1747,17 +1738,17 @@ export default function Home() {
             );
           }
         }
-      } catch (e) {}
+      } catch (e) { }
     }
 
     const subPath =
       path === 'pdfs'
         ? ''
         : `/${path
-            .replace(/^pdfs\/?/, '')
-            .split('/')
-            .map(encodeURIComponent)
-            .join('/')}`;
+          .replace(/^pdfs\/?/, '')
+          .split('/')
+          .map(encodeURIComponent)
+          .join('/')}`;
     const res = await fetch(`${GITHUB_LIBRARY_API}${subPath}`);
     if (!res.ok) {
       if (res.status === 403) {
@@ -1796,7 +1787,7 @@ export default function Home() {
     if (items.length > 0) {
       try {
         localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), items }));
-      } catch (e) {}
+      } catch (e) { }
     }
 
     return items;
@@ -1840,7 +1831,7 @@ export default function Home() {
             }
           }
         }
-      } catch (e) {}
+      } catch (e) { }
       if (forceRefresh) showToast(err.message || 'تعذر تحديث المكتبة حالياً', 'warn');
     } finally {
       setLibraryLoading(false);
@@ -1950,17 +1941,17 @@ export default function Home() {
             return parsed.items.filter((it) => !isBlockedSecondSem(it.name));
           }
         }
-      } catch (e) {}
+      } catch (e) { }
     }
 
     const subPath =
       path === 'pdfs'
         ? ''
         : `/${path
-            .replace(/^pdfs\/?/, '')
-            .split('/')
-            .map(encodeURIComponent)
-            .join('/')}`;
+          .replace(/^pdfs\/?/, '')
+          .split('/')
+          .map(encodeURIComponent)
+          .join('/')}`;
     const res = await fetch(`${GITHUB_LIBRARY_API}${subPath}`);
     if (!res.ok) {
       if (res.status === 403) {
@@ -2014,7 +2005,7 @@ export default function Home() {
     if (items.length > 0) {
       try {
         localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), items }));
-      } catch (e) {}
+      } catch (e) { }
     }
 
     return items;
@@ -2082,16 +2073,16 @@ export default function Home() {
     setDeviceId(devId);
 
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
+      navigator.serviceWorker.register('/sw.js').catch(() => { });
     }
     if (navigator.storage && navigator.storage.persist) {
-      navigator.storage.persist().catch(() => {});
+      navigator.storage.persist().catch(() => { });
     }
 
-    loadExternalScript('[https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js').catch](https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js').catch)(() => {});
-    loadExternalScript('[https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js').catch](https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js').catch)(() => {});
-    loadExternalScript('[https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js').catch](https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js').catch)(() => {});
-    loadExternalScript('[https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js').catch](https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js').catch)(() => {});
+    loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js').catch(() => { });
+    loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js').catch(() => { });
+    loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js').catch(() => { });
+    loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js').catch(() => { });
 
     let parsedSub = null;
     let savedDrivePath = null;
@@ -2148,7 +2139,7 @@ export default function Home() {
         const parsed = JSON.parse(usageRaw);
         if (parsed.date === getTodayKey()) setAiUsedToday(parsed.count || 0);
       }
-    } catch (e) {}
+    } catch (e) { }
 
     loadOfflineVault(savedOfflineFolderId !== 'root');
     if (parsedSub?.code) {
@@ -2159,20 +2150,20 @@ export default function Home() {
     if (activeNow) {
       const initialLibStack = savedLibPath
         ? savedLibPath.map((s) => {
-            let cachedItems = [];
-            try {
-              const raw = localStorage.getItem(`daftary_gh_lib_${s.path}`);
-              if (raw) {
-                const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed.items)) {
-                  cachedItems = parsed.items.filter(
-                    (it) => !it.name?.includes('فيديوهات') && !isBlockedSecondSem(it.name)
-                  );
-                }
+          let cachedItems = [];
+          try {
+            const raw = localStorage.getItem(`daftary_gh_lib_${s.path}`);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed.items)) {
+                cachedItems = parsed.items.filter(
+                  (it) => !it.name?.includes('فيديوهات') && !isBlockedSecondSem(it.name)
+                );
               }
-            } catch (e) {}
-            return { name: s.name, path: s.path, items: cachedItems };
-          })
+            }
+          } catch (e) { }
+          return { name: s.name, path: s.path, items: cachedItems };
+        })
         : [{ name: 'المكتبة', path: 'pdfs', items: [] }];
       setLibraryStack(initialLibStack);
       const lastLib = initialLibStack[initialLibStack.length - 1];
@@ -2180,18 +2171,18 @@ export default function Home() {
 
       const initialVidStack = savedVidPath
         ? savedVidPath.map((s) => {
-            let cachedItems = [];
-            try {
-              const raw = localStorage.getItem(`daftary_gh_vid_${s.path}`);
-              if (raw) {
-                const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed.items)) {
-                  cachedItems = parsed.items.filter((it) => !isBlockedSecondSem(it.name));
-                }
+          let cachedItems = [];
+          try {
+            const raw = localStorage.getItem(`daftary_gh_vid_${s.path}`);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed.items)) {
+                cachedItems = parsed.items.filter((it) => !isBlockedSecondSem(it.name));
               }
-            } catch (e) {}
-            return { name: s.name, path: s.path, items: cachedItems };
-          })
+            }
+          } catch (e) { }
+          return { name: s.name, path: s.path, items: cachedItems };
+        })
         : [{ name: 'الفيديوهات', path: 'pdfs', items: [] }];
       setVideosStack(initialVidStack);
       const lastVid = initialVidStack[initialVidStack.length - 1];
@@ -2222,27 +2213,27 @@ export default function Home() {
   useEffect(() => {
     try {
       localStorage.setItem('daftary_theme', dark ? 'dark' : 'light');
-    } catch (e) {}
+    } catch (e) { }
   }, [dark]);
 
   useEffect(() => {
     try {
       localStorage.setItem('daftary_active_tab', activeTab);
-    } catch (e) {}
+    } catch (e) { }
   }, [activeTab]);
 
   useEffect(() => {
     if (!pathRestoredRef.current) return;
     try {
       localStorage.setItem('daftary_drive_path', JSON.stringify(stack.map((s) => s.name)));
-    } catch (e) {}
+    } catch (e) { }
   }, [stack]);
 
   useEffect(() => {
     if (!pathRestoredRef.current) return;
     try {
       localStorage.setItem('daftary_offline_folder', currentOfflineFolder);
-    } catch (e) {}
+    } catch (e) { }
   }, [currentOfflineFolder]);
 
   useEffect(() => {
@@ -2252,7 +2243,7 @@ export default function Home() {
         'daftary_library_path',
         JSON.stringify(libraryStack.map((s) => ({ name: s.name, path: s.path })))
       );
-    } catch (e) {}
+    } catch (e) { }
   }, [libraryStack]);
 
   useEffect(() => {
@@ -2262,7 +2253,7 @@ export default function Home() {
         'daftary_videos_path',
         JSON.stringify(videosStack.map((s) => ({ name: s.name, path: s.path })))
       );
-    } catch (e) {}
+    } catch (e) { }
   }, [videosStack]);
 
   useEffect(() => {
@@ -2276,7 +2267,7 @@ export default function Home() {
               const arr = JSON.parse(rawDrivePath);
               if (Array.isArray(arr) && arr.length > 1) savedNames = arr;
             }
-          } catch (e) {}
+          } catch (e) { }
         }
         return rebuildStackFromNames(tree, savedNames);
       });
@@ -2737,7 +2728,7 @@ export default function Home() {
 
     try {
       const lectureName = aiSelectedLecture?.name || 'محاضرة';
-      const kindInfo = AI_KIND_TAGS[aiResultAction] || { tag: label, icon: '🤖', color: '#38bdf8' };
+      const kindInfo = AI_KIND_TAGS[aiResultAction] || { tag: label, icon: '🤖', color: '#0284c7' };
       const savedAt = Date.now();
       const shortQ =
         aiResultAction === 'custom' && aiCustomQuestion.trim()
@@ -2811,7 +2802,7 @@ export default function Home() {
       showToast('افتح الموقع واعمل لصق للنص', 'warn');
     }
 
-    const url = target === 'chatgpt' ? '[https://chatgpt.com/](https://chatgpt.com/)' : '[https://gemini.google.com/app](https://gemini.google.com/app)';
+    const url = target === 'chatgpt' ? 'https://chatgpt.com/' : 'https://gemini.google.com/app';
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
@@ -2883,8 +2874,8 @@ export default function Home() {
     () =>
       isSubscribed
         ? savedFolders
-            .filter((f) => f.parentId === currentOfflineFolder)
-            .sort((a, b) => compareNamesAr(a.name, b.name))
+          .filter((f) => f.parentId === currentOfflineFolder)
+          .sort((a, b) => compareNamesAr(a.name, b.name))
         : [],
     [isSubscribed, savedFolders, currentOfflineFolder]
   );
@@ -2934,12 +2925,12 @@ export default function Home() {
     (activeTab === 'downloads'
       ? 1 + offlinePath.length
       : activeTab === 'library'
-      ? 1 + (libraryStack.length - 1)
-      : activeTab === 'videos'
-      ? 1 + (videosStack.length - 1)
-      : activeTab === 'ai'
-      ? 1
-      : 0) +
+        ? 1 + (libraryStack.length - 1)
+        : activeTab === 'videos'
+          ? 1 + (videosStack.length - 1)
+          : activeTab === 'ai'
+            ? 1
+            : 0) +
     (activeFile ? 1 : 0);
 
   useEffect(() => {
@@ -3022,7 +3013,7 @@ export default function Home() {
   );
 
   const renderActivationCard = () => (
-    <div className="card lock-card animate-item">
+    <div className="card lock-card">
       <div className="lock-badge">
         {isExpiredSub ? '⏳ انتهت صلاحية الاشتراك' : '🔒 الاشتراك مطلوب لفتح باقي الأقسام'}
       </div>
@@ -3056,7 +3047,7 @@ export default function Home() {
               <span className="spin-icon">⏳</span> جاري التحقق...
             </>
           ) : (
-            'تفعيل الكود 🔓'
+            'تفعيل الكود'
           )}
         </button>
       </form>
@@ -3070,10 +3061,10 @@ export default function Home() {
       <Head>
         <title>دفتري | المنصة الدراسية</title>
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5" />
-        <meta name="theme-color" content={dark ? '#070a18' : '#f3f4fb'} />
+        <meta name="theme-color" content={dark ? '#0E1116' : '#F6F7F9'} />
         <link rel="manifest" href="/manifest.json" />
         <link
-          href="[https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&display=swap](https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&display=swap)"
+          href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap"
           rel="stylesheet"
         />
       </Head>
@@ -3087,13 +3078,17 @@ export default function Home() {
         }
         html,
         body {
-          background: #070a18;
+          background: #0E1116;
         }
         body {
-          font-family: 'Cairo', sans-serif;
+          font-family: 'IBM Plex Sans Arabic', -apple-system, BlinkMacSystemFont, sans-serif;
           overflow-x: hidden;
+          -webkit-font-smoothing: antialiased;
         }
-        button {
+        button,
+        input,
+        textarea,
+        select {
           font-family: inherit;
         }
 
@@ -3114,7 +3109,7 @@ export default function Home() {
         .docx-paper h2,
         .docx-paper h3 {
           margin: 14px 0 8px;
-          color: #1e1b4b;
+          color: #0F766E;
         }
         .docx-paper p {
           margin-bottom: 10px;
@@ -3142,58 +3137,57 @@ export default function Home() {
           margin: 8px 0;
         }
 
+        /* ===== نظام الألوان الهادئ (Academic Slate & Teal) ===== */
         .app {
-          --bg: #070a18;
-          --bg-glow-1: rgba(124, 58, 237, 0.22);
-          --bg-glow-2: rgba(6, 182, 212, 0.16);
-          --surface: rgba(255, 255, 255, 0.05);
-          --surface-hover: rgba(255, 255, 255, 0.085);
-          --solid: #11162e;
-          --border: rgba(255, 255, 255, 0.09);
-          --text: #f4f6ff;
-          --sub: #8f9bc4;
-          --accent: #a78bfa;
-          --accent-soft: rgba(167, 139, 250, 0.16);
-          --grad: linear-gradient(135deg, #7c3aed 0%, #06b6d4 100%);
-          --ok: #34d399;
-          --ok-soft: rgba(52, 211, 153, 0.15);
-          --danger: #fb7185;
-          --danger-soft: rgba(251, 113, 133, 0.15);
-          --warn: #fbbf24;
-          --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
-          --header-bg: rgba(7, 10, 24, 0.78);
-          --nav-bg: rgba(17, 22, 46, 0.86);
+          --bg: #0E1116;
+          --surface: #161B22;
+          --surface-hover: #1C222B;
+          --solid: #1B212A;
+          --border: rgba(240, 243, 246, 0.08);
+          --border-strong: rgba(240, 243, 246, 0.14);
+          --text: #F0F3F6;
+          --sub: #8B949E;
+          --accent: #2DD4BF;
+          --accent-fg: #06201E;
+          --accent-soft: rgba(45, 212, 191, 0.12);
+          --ok: #34D399;
+          --ok-soft: rgba(52, 211, 153, 0.13);
+          --danger: #F87171;
+          --danger-soft: rgba(248, 113, 113, 0.13);
+          --warn: #FBBF24;
+          --shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
+          --header-bg: rgba(14, 17, 22, 0.88);
+          --nav-bg: rgba(22, 27, 34, 0.94);
         }
         .app[data-theme='light'] {
-          --bg: #f3f4fb;
-          --bg-glow-1: rgba(124, 58, 237, 0.12);
-          --bg-glow-2: rgba(6, 182, 212, 0.1);
-          --surface: #ffffff;
-          --surface-hover: #f8f7ff;
-          --solid: #ffffff;
-          --border: #e4e6f3;
-          --text: #141833;
-          --sub: #6b7194;
-          --accent: #6d28d9;
-          --accent-soft: rgba(109, 40, 217, 0.1);
+          --bg: #F6F7F9;
+          --surface: #FFFFFF;
+          --surface-hover: #F1F5F6;
+          --solid: #FFFFFF;
+          --border: #E2E6EC;
+          --border-strong: #CBD2DC;
+          --text: #111827;
+          --sub: #5B6472;
+          --accent: #0F766E;
+          --accent-fg: #FFFFFF;
+          --accent-soft: rgba(15, 118, 110, 0.09);
           --ok: #059669;
-          --ok-soft: rgba(5, 150, 105, 0.12);
-          --danger: #e11d48;
-          --danger-soft: rgba(225, 29, 72, 0.1);
-          --warn: #d97706;
-          --shadow: 0 8px 24px rgba(60, 50, 120, 0.1);
-          --header-bg: rgba(243, 244, 251, 0.82);
-          --nav-bg: rgba(255, 255, 255, 0.9);
+          --ok-soft: rgba(5, 150, 105, 0.1);
+          --danger: #DC2626;
+          --danger-soft: rgba(220, 38, 38, 0.09);
+          --warn: #D97706;
+          --shadow: 0 1px 4px rgba(17, 24, 39, 0.05);
+          --header-bg: rgba(246, 247, 249, 0.9);
+          --nav-bg: rgba(255, 255, 255, 0.96);
         }
 
         .app {
           position: relative;
           min-height: 100vh;
-          padding-bottom: 108px;
+          padding-bottom: 104px;
           color: var(--text);
-          background: radial-gradient(900px 420px at 100% -10%, var(--bg-glow-1), transparent 60%),
-            radial-gradient(800px 420px at -10% 10%, var(--bg-glow-2), transparent 60%), var(--bg);
-          transition: background-color 0.25s ease, color 0.25s ease;
+          background-color: var(--bg);
+          transition: background-color 0.2s ease, color 0.2s ease;
         }
 
         .bg-copyright {
@@ -3206,30 +3200,31 @@ export default function Home() {
           justify-content: space-between;
           align-items: center;
           padding: 96px 16px 100px;
-          opacity: 0.045;
-          font-weight: 900;
-          font-size: 16px;
+          opacity: 0.03;
+          font-weight: 700;
+          font-size: 15px;
           text-align: center;
           user-select: none;
         }
         .app[data-theme='light'] .bg-copyright {
-          opacity: 0.055;
+          opacity: 0.04;
         }
 
         .copyright-footer {
           margin-top: 28px;
           padding: 12px 16px;
-          border-radius: 16px;
-          border: 1px dashed var(--border);
+          border-radius: 12px;
+          border: 1px solid var(--border);
           background: var(--surface);
           text-align: center;
           font-size: 12px;
-          font-weight: 800;
+          font-weight: 500;
           color: var(--sub);
           line-height: 1.7;
         }
         .copyright-footer strong {
           color: var(--accent);
+          font-weight: 700;
         }
 
         .sec-watermark {
@@ -3241,7 +3236,7 @@ export default function Home() {
           display: flex;
           flex-direction: column;
           justify-content: space-around;
-          opacity: 0.13;
+          opacity: 0.12;
         }
         .sec-watermark-row {
           display: flex;
@@ -3250,17 +3245,17 @@ export default function Home() {
           transform: rotate(-22deg);
           white-space: nowrap;
           font-size: 13px;
-          font-weight: 900;
+          font-weight: 700;
           color: #94a3b8;
-          letter-spacing: 1px;
+          letter-spacing: 0.5px;
         }
 
         .privacy-blackout {
           position: fixed;
           inset: 0;
           z-index: 9999;
-          background: #000000;
-          color: #ffffff;
+          background: #0E1116;
+          color: #F0F3F6;
           display: flex;
           flex-direction: column;
           align-items: center;
@@ -3270,20 +3265,10 @@ export default function Home() {
           gap: 14px;
         }
 
-        @keyframes fadeSlideUp {
-          from {
-            opacity: 0;
-            transform: translateY(12px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
         @keyframes toastPopIn {
           from {
             opacity: 0;
-            transform: translate(-50%, -44%) scale(0.92);
+            transform: translate(-50%, -46%) scale(0.95);
           }
           to {
             opacity: 1;
@@ -3297,16 +3282,13 @@ export default function Home() {
           }
           to {
             opacity: 0;
-            transform: translate(-50%, -56%) scale(0.95);
+            transform: translate(-50%, -54%) scale(0.96);
           }
         }
         @keyframes spin {
           to {
             transform: rotate(360deg);
           }
-        }
-        .animate-item {
-          animation: fadeSlideUp 0.3s ease both;
         }
         .spin-icon {
           display: inline-block;
@@ -3319,13 +3301,13 @@ export default function Home() {
           top: 0;
           z-index: 30;
           background: var(--header-bg);
-          backdrop-filter: blur(16px);
-          -webkit-backdrop-filter: blur(16px);
+          backdrop-filter: blur(14px);
+          -webkit-backdrop-filter: blur(14px);
           border-bottom: 1px solid var(--border);
           padding: 12px 16px;
         }
         .header-row {
-          max-width: 700px;
+          max-width: 720px;
           margin: 0 auto;
           display: flex;
           justify-content: space-between;
@@ -3335,83 +3317,77 @@ export default function Home() {
         .brand {
           display: flex;
           align-items: center;
-          gap: 12px;
+          gap: 11px;
           cursor: pointer;
         }
         .logo {
-          width: 46px;
-          height: 46px;
-          border-radius: 16px;
-          background: var(--grad);
+          width: 42px;
+          height: 42px;
+          border-radius: 12px;
+          background: var(--accent-soft);
+          border: 1px solid var(--accent);
           display: flex;
           align-items: center;
           justify-content: center;
-          font-size: 23px;
-          box-shadow: 0 8px 22px rgba(124, 58, 237, 0.4);
+          font-size: 20px;
         }
         .brand h1 {
-          font-size: 21px;
-          font-weight: 900;
-          letter-spacing: -0.3px;
+          font-size: 19px;
+          font-weight: 700;
+          letter-spacing: -0.2px;
         }
         .brand p {
-          font-size: 11px;
+          font-size: 11.5px;
           color: var(--sub);
-          font-weight: 600;
+          font-weight: 400;
         }
         .badge {
-          font-size: 10px;
+          font-size: 10.5px;
           padding: 2px 9px;
           border-radius: 999px;
-          font-weight: 800;
+          font-weight: 600;
         }
         .round-btn {
-          width: 40px;
-          height: 40px;
-          border-radius: 50%;
+          width: 38px;
+          height: 38px;
+          border-radius: 10px;
           border: 1px solid var(--border);
           background: var(--surface);
           color: var(--text);
-          font-size: 16px;
+          font-size: 15px;
           cursor: pointer;
           display: flex;
           align-items: center;
           justify-content: center;
-          transition: transform 0.15s ease, background 0.2s ease;
+          transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+        .round-btn:hover {
+          background: var(--surface-hover);
+          border-color: var(--border-strong);
         }
         .round-btn:active,
         .pill-btn:active,
         .chip:active {
-          transform: scale(0.94);
+          transform: scale(0.96);
         }
 
         .main {
           position: relative;
           z-index: 1;
-          max-width: 700px;
+          max-width: 720px;
           margin: 18px auto;
           padding: 0 16px;
         }
 
         /* Lock / Subscription Card */
         .lock-card {
-          padding: 20px;
+          padding: 22px 20px;
           margin-bottom: 16px;
-          position: relative;
-          overflow: hidden;
-        }
-        .lock-card::before {
-          content: '';
-          position: absolute;
-          inset: 0 auto auto 0;
-          width: 100%;
-          height: 3px;
-          background: var(--grad);
         }
         .lock-badge {
           display: inline-block;
-          font-size: 11px;
-          font-weight: 800;
+          font-size: 11.5px;
+          font-weight: 600;
           padding: 4px 11px;
           border-radius: 999px;
           background: var(--danger-soft);
@@ -3420,14 +3396,15 @@ export default function Home() {
         }
         .lock-card h2 {
           font-size: 18px;
-          font-weight: 900;
+          font-weight: 700;
           margin-bottom: 8px;
+          line-height: 1.45;
         }
         .lock-desc {
-          font-size: 13px;
+          font-size: 13.5px;
           color: var(--sub);
           line-height: 1.75;
-          margin-bottom: 14px;
+          margin-bottom: 16px;
         }
         .code-form {
           display: flex;
@@ -3438,55 +3415,45 @@ export default function Home() {
           flex: 1;
           min-width: 210px;
           text-transform: uppercase;
-          font-weight: 800;
-          letter-spacing: 0.8px;
+          font-weight: 600;
+          letter-spacing: 0.6px;
         }
         .code-error {
           margin-top: 10px;
           padding: 10px 13px;
-          border-radius: 14px;
+          border-radius: 10px;
           background: var(--danger-soft);
           color: var(--danger);
           font-size: 12.5px;
-          font-weight: 800;
+          font-weight: 600;
         }
 
         /* Cards */
         .card {
           background: var(--surface);
           border: 1px solid var(--border);
-          border-radius: 22px;
+          border-radius: 14px;
           box-shadow: var(--shadow);
         }
         .hero {
-          padding: 18px;
+          padding: 16px 18px;
           margin-bottom: 14px;
-          position: relative;
-          overflow: hidden;
-        }
-        .hero::before {
-          content: '';
-          position: absolute;
-          inset: 0 auto auto 0;
-          width: 100%;
-          height: 3px;
-          background: var(--grad);
         }
         .hero-top {
           display: flex;
           justify-content: space-between;
           align-items: center;
           gap: 10px;
-          margin-bottom: 12px;
+          margin-bottom: 10px;
         }
         .eyebrow {
-          font-size: 11px;
-          font-weight: 800;
+          font-size: 11.5px;
+          font-weight: 600;
           color: var(--accent);
         }
         .hero h2 {
-          font-size: 20px;
-          font-weight: 900;
+          font-size: 18.5px;
+          font-weight: 700;
           margin-top: 2px;
         }
         .crumbs {
@@ -3500,27 +3467,35 @@ export default function Home() {
           background: transparent;
           color: var(--sub);
           border: none;
-          padding: 4px 10px;
-          border-radius: 999px;
-          font-weight: 700;
+          padding: 4px 9px;
+          border-radius: 8px;
+          font-weight: 500;
           cursor: pointer;
+        }
+        .crumb:hover {
+          background: var(--surface-hover);
         }
         .crumb.active {
           background: var(--accent-soft);
           color: var(--accent);
+          font-weight: 600;
         }
 
         .pill-btn {
-          padding: 8px 15px;
-          border-radius: 999px;
+          padding: 7px 13px;
+          border-radius: 9px;
           border: 1px solid var(--border);
           background: var(--surface);
           color: var(--text);
-          font-weight: 800;
+          font-weight: 600;
           font-size: 12px;
           cursor: pointer;
           white-space: nowrap;
-          transition: transform 0.15s ease;
+          transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+        .pill-btn:hover:not(:disabled) {
+          border-color: var(--border-strong);
+          background: var(--surface-hover);
         }
         .pill-btn.soft {
           background: var(--accent-soft);
@@ -3538,7 +3513,7 @@ export default function Home() {
           color: var(--danger);
         }
         .pill-btn:disabled {
-          opacity: 0.6;
+          opacity: 0.55;
         }
 
         .chips {
@@ -3549,40 +3524,38 @@ export default function Home() {
           padding-bottom: 2px;
         }
         .chip {
-          padding: 8px 17px;
+          padding: 7px 15px;
           border-radius: 999px;
           border: 1px solid var(--border);
           background: var(--surface);
           color: var(--sub);
-          font-weight: 800;
-          font-size: 12px;
+          font-weight: 600;
+          font-size: 12.5px;
           cursor: pointer;
           white-space: nowrap;
-          transition: transform 0.15s ease;
+          transition: all 0.15s ease;
         }
         .chip.active {
-          background: var(--grad);
-          color: #fff;
-          border-color: transparent;
-          box-shadow: 0 6px 16px rgba(124, 58, 237, 0.35);
+          background: var(--accent);
+          color: var(--accent-fg);
+          border-color: var(--accent);
         }
 
         .search {
           width: 100%;
-          padding: 13px 17px;
-          border-radius: 16px;
+          padding: 12px 15px;
+          border-radius: 12px;
           border: 1px solid var(--border);
           background: var(--surface);
           color: var(--text);
-          font-family: inherit;
-          font-size: 14px;
+          font-size: 13.5px;
           outline: none;
-          margin-bottom: 16px;
-          transition: border-color 0.2s ease, box-shadow 0.2s ease;
+          margin-bottom: 14px;
+          transition: border-color 0.15s ease, box-shadow 0.15s ease;
         }
         .search:focus {
           border-color: var(--accent);
-          box-shadow: 0 0 0 4px var(--accent-soft);
+          box-shadow: 0 0 0 3px var(--accent-soft);
         }
         .search::placeholder {
           color: var(--sub);
@@ -3591,26 +3564,25 @@ export default function Home() {
         .list {
           display: flex;
           flex-direction: column;
-          gap: 11px;
+          gap: 9px;
         }
         .item {
-          padding: 13px 15px;
-          border-radius: 20px;
+          padding: 12px 14px;
+          border-radius: 12px;
           background: var(--surface);
           border: 1px solid var(--border);
           display: flex;
           justify-content: space-between;
           align-items: center;
           gap: 10px;
-          transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+          transition: border-color 0.15s ease, background-color 0.15s ease;
         }
         .item:hover {
-          transform: translateY(-2px);
-          border-color: var(--accent);
+          border-color: var(--border-strong);
           background: var(--surface-hover);
         }
         .item.saved {
-          border-color: var(--ok);
+          border-inline-start: 3px solid var(--ok);
         }
         .item-col {
           flex-direction: column;
@@ -3619,24 +3591,24 @@ export default function Home() {
         .item-main {
           display: flex;
           align-items: center;
-          gap: 13px;
+          gap: 12px;
           flex: 1;
           min-width: 0;
           cursor: pointer;
         }
         .icon-box {
-          width: 48px;
-          height: 48px;
-          border-radius: 16px;
+          width: 44px;
+          height: 44px;
+          border-radius: 11px;
           display: flex;
           align-items: center;
           justify-content: center;
-          font-size: 23px;
+          font-size: 21px;
           flex-shrink: 0;
         }
         .item-title {
-          font-weight: 800;
-          font-size: 14.5px;
+          font-weight: 600;
+          font-size: 14px;
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
@@ -3654,16 +3626,16 @@ export default function Home() {
 
         .empty {
           text-align: center;
-          padding: 46px 20px;
+          padding: 42px 20px;
           color: var(--sub);
         }
         .empty .big {
-          font-size: 40px;
+          font-size: 36px;
           margin-bottom: 8px;
         }
         .empty .t {
-          font-size: 16px;
-          font-weight: 800;
+          font-size: 15.5px;
+          font-weight: 700;
           color: var(--text);
           margin-bottom: 6px;
         }
@@ -3676,32 +3648,36 @@ export default function Home() {
           margin-top: 14px;
         }
         .cta {
-          padding: 13px 14px;
-          border-radius: 16px;
-          border: none;
-          font-weight: 900;
-          font-size: 13px;
+          padding: 11px 16px;
+          border-radius: 10px;
+          border: 1px solid transparent;
+          font-weight: 600;
+          font-size: 13.5px;
           cursor: pointer;
           display: flex;
           align-items: center;
           justify-content: center;
-          gap: 8px;
-          transition: transform 0.15s ease;
+          gap: 7px;
+          transition: opacity 0.15s ease, transform 0.12s ease;
         }
         .cta:active {
-          transform: scale(0.96);
+          transform: scale(0.98);
         }
         .cta.primary {
-          background: var(--grad);
-          color: #fff;
-          box-shadow: 0 10px 22px rgba(124, 58, 237, 0.38);
+          background: var(--accent);
+          color: var(--accent-fg);
+        }
+        .cta.primary:hover:not(:disabled) {
+          opacity: 0.92;
         }
         .cta.secondary {
           background: var(--accent-soft);
           color: var(--accent);
+          border-color: transparent;
         }
         .cta:disabled {
-          opacity: 0.7;
+          opacity: 0.55;
+          cursor: not-allowed;
         }
         .new-folder-row {
           display: flex;
@@ -3710,13 +3686,12 @@ export default function Home() {
         }
         .text-input {
           flex: 1;
-          padding: 11px 14px;
-          border-radius: 13px;
+          padding: 10px 13px;
+          border-radius: 10px;
           border: 1px solid var(--border);
-          background: var(--surface);
+          background: var(--bg);
           color: var(--text);
-          font-family: inherit;
-          font-size: 13px;
+          font-size: 13.5px;
           outline: none;
         }
         .text-input:focus {
@@ -3729,17 +3704,16 @@ export default function Home() {
           gap: 8px;
           border-top: 1px solid var(--border);
           padding-top: 9px;
-          font-size: 11px;
+          font-size: 11.5px;
           color: var(--sub);
         }
         .select {
           background: var(--solid);
           color: var(--text);
           border: 1px solid var(--border);
-          border-radius: 10px;
+          border-radius: 8px;
           padding: 4px 9px;
-          font-family: inherit;
-          font-size: 11px;
+          font-size: 11.5px;
           max-width: 55%;
         }
 
@@ -3751,32 +3725,31 @@ export default function Home() {
           margin-top: 12px;
         }
         .ai-action-btn {
-          padding: 12px 10px;
-          border-radius: 16px;
+          padding: 11px 10px;
+          border-radius: 10px;
           border: 1px solid var(--border);
-          background: var(--surface);
+          background: var(--bg);
           color: var(--text);
-          font-weight: 800;
+          font-weight: 600;
           font-size: 13px;
           cursor: pointer;
           display: flex;
           align-items: center;
           justify-content: center;
           gap: 7px;
-          transition: all 0.2s ease;
+          transition: all 0.15s ease;
         }
         .ai-action-btn:hover:not(:disabled) {
           border-color: var(--accent);
-          background: var(--surface-hover);
+          background: var(--accent-soft);
         }
         .ai-action-btn.active {
-          background: var(--grad);
-          color: #fff;
-          border-color: transparent;
-          box-shadow: 0 8px 20px rgba(124, 58, 237, 0.35);
+          background: var(--accent);
+          color: var(--accent-fg);
+          border-color: var(--accent);
         }
         .ai-action-btn:disabled {
-          opacity: 0.55;
+          opacity: 0.5;
           cursor: not-allowed;
         }
         .ai-box {
@@ -3786,12 +3759,11 @@ export default function Home() {
         .ai-textarea {
           width: 100%;
           min-height: 76px;
-          padding: 12px 14px;
-          border-radius: 15px;
+          padding: 11px 13px;
+          border-radius: 10px;
           border: 1px solid var(--border);
-          background: var(--surface);
+          background: var(--bg);
           color: var(--text);
-          font-family: inherit;
           font-size: 13.5px;
           resize: vertical;
           outline: none;
@@ -3799,7 +3771,7 @@ export default function Home() {
         }
         .ai-textarea:focus {
           border-color: var(--accent);
-          box-shadow: 0 0 0 4px var(--accent-soft);
+          box-shadow: 0 0 0 3px var(--accent-soft);
         }
         .ai-result-card {
           position: relative;
@@ -3814,7 +3786,7 @@ export default function Home() {
           margin-top: 10px;
         }
 
-        /* ===== تنسيق رد الذكاء الاصطناعي (عناوين ونقط وبطاقات رأسية بدون أي رموز) ===== */
+        /* ===== تنسيق رد الذكاء الاصطناعي ===== */
         .md-body {
           display: flex;
           flex-direction: column;
@@ -3824,26 +3796,26 @@ export default function Home() {
           word-break: break-word;
         }
         .md-h1 {
-          font-size: 18px;
-          font-weight: 900;
+          font-size: 17.5px;
+          font-weight: 700;
           color: var(--accent);
           margin-top: 6px;
           padding-bottom: 6px;
           border-bottom: 1px solid var(--border);
         }
         .md-h2 {
-          font-size: 16px;
-          font-weight: 900;
+          font-size: 15.5px;
+          font-weight: 700;
           color: var(--accent);
           background: var(--accent-soft);
-          padding: 8px 13px;
-          border-radius: 13px;
-          border-inline-start: 4px solid var(--accent);
+          padding: 8px 12px;
+          border-radius: 10px;
+          border-inline-start: 3px solid var(--accent);
           margin-top: 6px;
         }
         .md-h3 {
-          font-size: 15.5px;
-          font-weight: 900;
+          font-size: 15px;
+          font-weight: 700;
           color: var(--accent);
           margin-top: 6px;
         }
@@ -3852,11 +3824,11 @@ export default function Home() {
         }
         .md-hr {
           border: none;
-          border-top: 1px dashed var(--border);
+          border-top: 1px solid var(--border);
           margin: 4px 0;
         }
         .md-bold {
-          font-weight: 900;
+          font-weight: 700;
           color: var(--text);
           unicode-bidi: isolate;
         }
@@ -3870,15 +3842,15 @@ export default function Home() {
           font-size: 12.5px;
           background: var(--accent-soft);
           color: var(--accent);
-          padding: 2px 7px;
-          border-radius: 7px;
+          padding: 2px 6px;
+          border-radius: 6px;
           unicode-bidi: isolate;
         }
         .md-code-block {
-          background: #0a0f24;
-          color: #e2e8f0;
-          border: 1px solid rgba(255, 255, 255, 0.12);
-          border-radius: 14px;
+          background: #0B0E13;
+          color: #E2E8F0;
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          border-radius: 10px;
           padding: 13px 14px;
           overflow-x: auto;
           font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -3898,7 +3870,7 @@ export default function Home() {
         }
         .md-ol li::marker {
           color: var(--accent);
-          font-weight: 800;
+          font-weight: 700;
         }
         .md-sub-li {
           margin-inline-start: 16px;
@@ -3907,8 +3879,8 @@ export default function Home() {
         }
         .md-quote {
           background: var(--accent-soft);
-          border-inline-start: 4px solid var(--accent);
-          border-radius: 13px;
+          border-inline-start: 3px solid var(--accent);
+          border-radius: 10px;
           padding: 11px 14px;
           display: flex;
           flex-direction: column;
@@ -3922,18 +3894,18 @@ export default function Home() {
           margin: 4px 0;
         }
         .md-item-card {
-          background: rgba(124, 58, 237, 0.06);
+          background: var(--bg);
           border: 1px solid var(--border);
           border-inline-start: 3px solid var(--accent);
-          border-radius: 14px;
+          border-radius: 10px;
           padding: 11px 14px;
           display: flex;
           flex-direction: column;
           gap: 6px;
         }
         .md-item-card-title {
-          font-weight: 900;
-          font-size: 15px;
+          font-weight: 700;
+          font-size: 14.5px;
           color: var(--accent);
         }
 
@@ -3947,24 +3919,24 @@ export default function Home() {
           z-index: 40;
           display: grid;
           grid-template-columns: repeat(5, minmax(0, 1fr));
-          gap: 3px;
+          gap: 4px;
           padding: 5px;
-          border-radius: 22px;
+          border-radius: 16px;
           background: var(--nav-bg);
-          backdrop-filter: blur(18px);
-          -webkit-backdrop-filter: blur(18px);
-          border: 1px solid var(--border);
-          box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4);
+          backdrop-filter: blur(16px);
+          -webkit-backdrop-filter: blur(16px);
+          border: 1px solid var(--border-strong);
+          box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
         }
         .nav-btn {
           position: relative;
           padding: 7px 2px;
-          border-radius: 17px;
+          border-radius: 12px;
           border: none;
           background: transparent;
           color: var(--sub);
-          font-weight: 800;
-          font-size: 10px;
+          font-weight: 600;
+          font-size: 10.5px;
           line-height: 1.2;
           cursor: pointer;
           display: flex;
@@ -3972,7 +3944,7 @@ export default function Home() {
           align-items: center;
           justify-content: center;
           gap: 3px;
-          transition: all 0.2s ease;
+          transition: background-color 0.15s ease, color 0.15s ease;
           min-width: 0;
         }
         .nav-icon {
@@ -3986,23 +3958,21 @@ export default function Home() {
           max-width: 100%;
         }
         .nav-btn.active {
-          background: var(--grad);
-          color: #fff;
-          box-shadow: 0 6px 16px rgba(124, 58, 237, 0.4);
+          background: var(--accent-soft);
+          color: var(--accent);
+          font-weight: 700;
         }
         .nav-count {
           position: absolute;
           top: 4px;
           left: 6px;
-          background: rgba(255, 255, 255, 0.28);
+          background: var(--accent);
+          color: var(--accent-fg);
           padding: 0 5px;
           border-radius: 999px;
           font-size: 9px;
-          line-height: 1.4;
-        }
-        .nav-btn:not(.active) .nav-count {
-          background: var(--accent-soft);
-          color: var(--accent);
+          font-weight: 700;
+          line-height: 1.45;
         }
 
         /* Toast */
@@ -4010,7 +3980,7 @@ export default function Home() {
           position: fixed;
           inset: 0;
           z-index: 199;
-          background: rgba(7, 10, 24, 0.35);
+          background: rgba(14, 17, 22, 0.45);
           backdrop-filter: blur(2px);
           -webkit-backdrop-filter: blur(2px);
         }
@@ -4021,42 +3991,41 @@ export default function Home() {
           transform: translate(-50%, -50%);
           z-index: 200;
           color: #fff;
-          padding: 20px 22px;
-          border-radius: 24px;
-          border: 1px solid rgba(255, 255, 255, 0.2);
-          font-weight: 800;
-          font-size: 15px;
-          line-height: 1.75;
+          padding: 18px 20px;
+          border-radius: 16px;
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          font-weight: 600;
+          font-size: 14.5px;
+          line-height: 1.7;
           text-align: center;
-          box-shadow: 0 22px 55px rgba(0, 0, 0, 0.65);
+          box-shadow: 0 18px 42px rgba(0, 0, 0, 0.5);
           white-space: normal;
           word-break: break-word;
-          width: min(440px, 92vw);
+          width: min(420px, 90vw);
           display: flex;
           flex-direction: column;
           align-items: center;
-          gap: 10px;
+          gap: 9px;
           cursor: pointer;
-          animation: toastPopIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+          animation: toastPopIn 0.22s ease forwards;
         }
         .toast.closing {
-          animation: toastFadeOut 0.28s ease forwards;
+          animation: toastFadeOut 0.22s ease forwards;
         }
         .toast-icon {
-          width: 52px;
-          height: 52px;
-          border-radius: 18px;
-          background: rgba(255, 255, 255, 0.18);
+          width: 44px;
+          height: 44px;
+          border-radius: 12px;
+          background: rgba(255, 255, 255, 0.14);
           display: flex;
           align-items: center;
           justify-content: center;
-          font-size: 28px;
+          font-size: 24px;
         }
         .toast-hint {
           font-size: 11px;
-          font-weight: 700;
-          opacity: 0.85;
-          margin-top: 2px;
+          font-weight: 500;
+          opacity: 0.8;
         }
 
         /* Viewer */
@@ -4064,10 +4033,10 @@ export default function Home() {
           position: fixed;
           inset: 0;
           z-index: 150;
-          background: #060914;
+          background: #0E1116;
           display: flex;
           flex-direction: column;
-          color: #f4f6ff;
+          color: #F0F3F6;
         }
         .viewer-body {
           position: relative;
@@ -4077,21 +4046,21 @@ export default function Home() {
           overflow: hidden;
         }
         .viewer-bar {
-          padding: 12px 14px;
-          background: rgba(17, 22, 46, 0.95);
-          border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+          padding: 11px 14px;
+          background: #161B22;
+          border-bottom: 1px solid rgba(255, 255, 255, 0.08);
           display: flex;
           justify-content: space-between;
           align-items: center;
           gap: 8px;
         }
         .close-btn {
-          padding: 9px 14px;
-          border-radius: 999px;
+          padding: 8px 13px;
+          border-radius: 9px;
           border: none;
-          background: #ef4444;
+          background: #DC2626;
           color: #fff;
-          font-weight: 800;
+          font-weight: 600;
           font-size: 12.5px;
           cursor: pointer;
           white-space: nowrap;
@@ -4102,16 +4071,16 @@ export default function Home() {
           flex: 1;
         }
         .viewer-title .n {
-          font-weight: 800;
-          font-size: 14px;
+          font-weight: 700;
+          font-size: 13.5px;
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
         }
         .viewer-title .s {
           font-size: 11px;
-          color: #34d399;
-          font-weight: 700;
+          color: #34D399;
+          font-weight: 500;
         }
         .viewer-center {
           flex: 1;
@@ -4137,7 +4106,7 @@ export default function Home() {
           overflow: auto;
           -webkit-overflow-scrolling: touch;
           touch-action: pan-x pan-y;
-          background: #060914;
+          background: #0E1116;
           overscroll-behavior: contain;
         }
         .pdf-sizer {
@@ -4150,8 +4119,8 @@ export default function Home() {
           will-change: transform;
         }
         .pdf-status {
-          color: #94a3b8;
-          font-weight: 700;
+          color: #8B949E;
+          font-weight: 600;
           margin-top: 40px;
           text-align: center;
           padding: 0 20px;
@@ -4160,13 +4129,13 @@ export default function Home() {
           position: absolute;
           top: 12px;
           left: 12px;
-          background: rgba(17, 22, 46, 0.85);
+          background: rgba(22, 27, 34, 0.9);
           border: 1px solid rgba(255, 255, 255, 0.1);
-          color: #cbd5ff;
+          color: #F0F3F6;
           font-size: 12px;
-          font-weight: 800;
-          padding: 4px 12px;
-          border-radius: 999px;
+          font-weight: 600;
+          padding: 4px 11px;
+          border-radius: 8px;
           z-index: 20;
           pointer-events: none;
         }
@@ -4175,39 +4144,39 @@ export default function Home() {
           bottom: 18px;
           left: 50%;
           transform: translateX(-50%);
-          background: rgba(17, 22, 46, 0.92);
-          border: 1px solid rgba(255, 255, 255, 0.1);
-          border-radius: 999px;
-          padding: 6px 10px;
+          background: rgba(22, 27, 34, 0.95);
+          border: 1px solid rgba(255, 255, 255, 0.12);
+          border-radius: 12px;
+          padding: 5px 9px;
           display: flex;
           align-items: center;
           gap: 8px;
-          box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
           z-index: 20;
         }
         .zoom-btn {
-          width: 36px;
-          height: 36px;
-          border-radius: 50%;
+          width: 34px;
+          height: 34px;
+          border-radius: 8px;
           border: none;
-          background: linear-gradient(135deg, #7c3aed, #06b6d4);
-          color: #fff;
-          font-weight: 900;
-          font-size: 19px;
+          background: #2DD4BF;
+          color: #06201E;
+          font-weight: 700;
+          font-size: 18px;
           cursor: pointer;
           line-height: 1;
         }
         .zoom-btn:disabled {
-          background: #1e2442;
-          color: #5b6389;
+          background: #1C222B;
+          color: #5B6472;
         }
         .zoom-label {
           background: transparent;
           border: none;
-          color: #f4f6ff;
-          font-weight: 800;
+          color: #F0F3F6;
+          font-weight: 600;
           font-size: 13px;
-          min-width: 52px;
+          min-width: 50px;
           cursor: pointer;
         }
       `}</style>
@@ -4228,14 +4197,14 @@ export default function Home() {
 
         {isPrivacyBlackout && isProtectedScreen && (
           <div className="privacy-blackout" onClick={() => setIsPrivacyBlackout(false)}>
-            <div style={{ fontSize: 54 }}>🔒</div>
-            <h3 style={{ fontSize: 20, fontWeight: 900 }}>المحتوى محمي ضد التصوير والنسخ</h3>
-            <p style={{ fontSize: 13.5, color: '#94a3b8', maxWidth: 340, lineHeight: 1.8 }}>
+            <div style={{ fontSize: 48 }}>🔒</div>
+            <h3 style={{ fontSize: 19, fontWeight: 700 }}>المحتوى محمي ضد التصوير والنسخ</h3>
+            <p style={{ fontSize: 13.5, color: '#8B949E', maxWidth: 340, lineHeight: 1.8 }}>
               ملفات المكتبة ونتائج المساعد الذكي متاحة للقراءة داخل التطبيق فقط.
             </p>
             <button
               className="cta primary"
-              style={{ marginTop: 8, padding: '12px 26px' }}
+              style={{ marginTop: 8, padding: '11px 24px' }}
               onClick={() => setIsPrivacyBlackout(false)}
             >
               العودة للقراءة 📖
@@ -4252,10 +4221,10 @@ export default function Home() {
               style={{
                 background:
                   toast.type === 'success'
-                    ? 'linear-gradient(135deg, #059669, #047857)'
+                    ? '#065F46'
                     : toast.type === 'warn'
-                    ? 'linear-gradient(135deg, #d97706, #b45309)'
-                    : 'linear-gradient(135deg, #1e2442, #11162e)',
+                      ? '#92400E'
+                      : '#1C222B',
               }}
             >
               <div className="toast-icon">
@@ -4280,7 +4249,7 @@ export default function Home() {
               <div className="viewer-title">
                 <div className="n">{activeFile.title || activeFile.name}</div>
                 {isProtectedFile ? (
-                  <span className="s" style={{ color: '#fbbf24' }}>
+                  <span className="s" style={{ color: '#FBBF24' }}>
                     🔒 محمي — للقراءة داخل التطبيق فقط
                   </span>
                 ) : (
@@ -4301,8 +4270,8 @@ export default function Home() {
                     }
                     disabled={savedIdsSet.has(activeFile.id) || downloadingIds[activeFile.id]}
                     style={{
-                      background: savedIdsSet.has(activeFile.id) ? '#10b981' : '#a78bfa',
-                      color: '#0b1120',
+                      background: savedIdsSet.has(activeFile.id) ? '#059669' : '#2DD4BF',
+                      color: savedIdsSet.has(activeFile.id) ? '#ffffff' : '#06201E',
                       border: 'none',
                     }}
                   >
@@ -4315,9 +4284,9 @@ export default function Home() {
                     className="pill-btn"
                     onClick={handleSaveActiveToDevice}
                     style={{
-                      background: 'rgba(167, 139, 250, 0.2)',
-                      color: '#c4b5fd',
-                      border: '1px solid rgba(167, 139, 250, 0.35)',
+                      background: 'rgba(45, 212, 191, 0.15)',
+                      color: '#2DD4BF',
+                      border: '1px solid rgba(45, 212, 191, 0.3)',
                     }}
                   >
                     حفظ على الهاتف 📲
@@ -4327,18 +4296,22 @@ export default function Home() {
             </div>
 
             <div className="viewer-body">
-              {isProtectedFile && <SecurityWatermark 'دفتري'} label="{subData?.code" ||/>}
+              {isProtectedFile && <SecurityWatermark label={subData?.code || 'دفتري'} />}
 
               {isLocalPdf && activeFile.blob ? (
-                <OfflinePdfCanvasViewer blob="{activeFile.blob}" protectedMode="{isProtectedFile}"/>
+                <OfflinePdfCanvasViewer blob={activeFile.blob} protectedMode={isProtectedFile} />
               ) : isLocalOffice && activeFile.blob ? (
-                <OfflineOfficeViewer blob="{activeFile.blob}" fileName="{activeFile.name}"/>
+                <OfflineOfficeViewer blob={activeFile.blob} fileName={activeFile.name} />
               ) : isLocalText && activeFile.blob ? (
-                <OfflineTextViewer blob="{activeFile.blob}" isAi="{Boolean(activeFile.aiGenerated)}" protectedMode="{isProtectedFile}"/>
+                <OfflineTextViewer
+                  blob={activeFile.blob}
+                  isAi={Boolean(activeFile.aiGenerated)}
+                  protectedMode={isProtectedFile}
+                />
               ) : isLocalAudio ? (
                 <div className="viewer-center">
-                  <div style={{ fontSize: 68 }}>🎧</div>
-                  <p style={{ fontWeight: 800, textAlign: 'center' }}>{activeFile.name}</p>
+                  <div style={{ fontSize: 64 }}>🎧</div>
+                  <p style={{ fontWeight: 700, textAlign: 'center' }}>{activeFile.name}</p>
                   <audio controls autoPlay src={activeFile.url} style={{ width: '100%', maxWidth: 420 }} />
                 </div>
               ) : isLocalImage ? (
@@ -4346,7 +4319,7 @@ export default function Home() {
                   <img
                     src={activeFile.url}
                     alt={activeFile.name}
-                    style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 12 }}
+                    style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 10 }}
                   />
                 </div>
               ) : isLocalVideo ? (
@@ -4355,13 +4328,13 @@ export default function Home() {
                     controls
                     playsInline
                     src={activeFile.url}
-                    style={{ width: '100%', maxHeight: '100%', borderRadius: 12, background: '#000' }}
+                    style={{ width: '100%', maxHeight: '100%', borderRadius: 10, background: '#000' }}
                   />
                 </div>
               ) : (
                 <iframe
                   src={activeFile.url}
-                  style={{ flex: 1, width: '100%', border: 'none', background: '#060914' }}
+                  style={{ flex: 1, width: '100%', border: 'none', background: '#0E1116' }}
                   title={activeFile.name}
                   allow="autoplay"
                 />
@@ -4393,8 +4366,8 @@ export default function Home() {
                       background: !isSubscribed
                         ? 'var(--danger-soft)'
                         : isOfflineMode
-                        ? 'rgba(245, 158, 11, 0.18)'
-                        : 'var(--ok-soft)',
+                          ? 'rgba(251, 191, 36, 0.16)'
+                          : 'var(--ok-soft)',
                       color: !isSubscribed ? 'var(--danger)' : isOfflineMode ? 'var(--warn)' : 'var(--ok)',
                     }}
                   >
@@ -4403,8 +4376,8 @@ export default function Home() {
                         ? 'منتهي'
                         : 'غير مشترك'
                       : isOfflineMode
-                      ? 'أوفلاين'
-                      : 'مُحدّث تلقائياً'}
+                        ? 'أوفلاين'
+                        : 'مُحدّث تلقائياً'}
                   </span>
                 </div>
                 <p>منصة المحاضرات والملخصات</p>
@@ -4492,7 +4465,7 @@ export default function Home() {
               {loading ? (
                 <div className="empty">
                   <div className="big spin-icon">⏳</div>
-                  <p style={{ fontWeight: 700 }}>جاري مزامنة المحاضرات من Drive...</p>
+                  <p style={{ fontWeight: 600 }}>جاري مزامنة المحاضرات من Drive...</p>
                 </div>
               ) : filtered.length === 0 ? (
                 <div className="card empty">
@@ -4505,7 +4478,7 @@ export default function Home() {
                     if (item.type === 'folder') {
                       const isFolderDownloading = downloadingIds[item.id];
                       return (
-                        <div key={idx} className="item animate-item">
+                        <div key={idx} className="item">
                           <div
                             className="item-main"
                             onClick={() => {
@@ -4543,9 +4516,9 @@ export default function Home() {
                     const canAi = isAiSupportedFile(item.name, item.mimeType);
 
                     return (
-                      <div key={idx} className={`item animate-item ${isSaved ? 'saved' : ''}`}>
+                      <div key={idx} className={`item ${isSaved ? 'saved' : ''}`}>
                         <div className="item-main" onClick={() => handleOpenFile(item, false)}>
-                          <div className="icon-box" style={{ background: `${meta.color}22` }}>
+                          <div className="icon-box" style={{ background: `${meta.color}1A` }}>
                             {meta.icon}
                           </div>
                           <div style={{ minWidth: 0 }}>
@@ -4586,7 +4559,7 @@ export default function Home() {
               )}
             </>
           ) : activeTab === 'downloads' ? (
-            <div className="animate-item">
+            <div>
               {!isSubscribed && renderActivationCard()}
 
               <div className="card hero">
@@ -4601,8 +4574,8 @@ export default function Home() {
                       {!isSubscribed
                         ? 'محاضرات الـ PDF المحفوظة'
                         : currentOfflineFolder === 'root'
-                        ? 'قسم التنزيلات المحفوظة'
-                        : currentFolderObj?.name || 'مجلد محفوظ'}
+                          ? 'قسم التنزيلات المحفوظة'
+                          : currentFolderObj?.name || 'مجلد محفوظ'}
                     </h2>
                   </div>
 
@@ -4679,7 +4652,6 @@ export default function Home() {
                         />
                         <button
                           className="cta primary"
-                          style={{ padding: '10px 20px', boxShadow: 'none' }}
                           onClick={handleCreateCustomFolder}
                         >
                           إنشاء
@@ -4714,7 +4686,7 @@ export default function Home() {
                     const countInside = savedFiles.filter((f) => f.folderId === fld.id).length;
                     const subCount = savedFolders.filter((f) => f.parentId === fld.id).length;
                     return (
-                      <div key={fld.id} className="item animate-item">
+                      <div key={fld.id} className="item">
                         <div className="item-main" onClick={() => setCurrentOfflineFolder(fld.id)}>
                           <div className="icon-box" style={{ background: 'var(--accent-soft)' }}>
                             📁
@@ -4742,27 +4714,27 @@ export default function Home() {
                     const canAi = isAiSupportedFile(fileObj.name, fileObj.mimeType);
                     const isProtectedItem = Boolean(
                       fileObj.isGithub ||
-                        fileObj.aiGenerated ||
-                        String(fileObj.id || '').startsWith('gh_') ||
-                        String(fileObj.id || '').startsWith('ai_')
+                      fileObj.aiGenerated ||
+                      String(fileObj.id || '').startsWith('gh_') ||
+                      String(fileObj.id || '').startsWith('ai_')
                     );
                     return (
-                      <div key={fileObj.id} className="item item-col animate-item">
+                      <div key={fileObj.id} className="item item-col">
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                           <div className="item-main" onClick={() => handleOpenFile(fileObj, true)}>
-                            <div className="icon-box" style={{ background: `${meta.color}22` }}>
+                            <div className="icon-box" style={{ background: `${meta.color}1A` }}>
                               {meta.icon}
                             </div>
                             <div style={{ minWidth: 0 }}>
                               <div className="item-title">{fileObj.title || fileObj.name}</div>
-                              <div className="item-sub" style={{ color: 'var(--ok)', fontWeight: 700 }}>
+                              <div className="item-sub" style={{ color: 'var(--ok)', fontWeight: 600 }}>
                                 {fileObj.aiGenerated ? (
                                   <>
                                     <span
                                       className="badge"
                                       style={{
-                                        background: `${(fileObj.kind && AI_KIND_TAGS[fileObj.kind]?.color) || '#38bdf8'}22`,
-                                        color: (fileObj.kind && AI_KIND_TAGS[fileObj.kind]?.color) || '#38bdf8',
+                                        background: `${(fileObj.kind && AI_KIND_TAGS[fileObj.kind]?.color) || '#0284c7'}1A`,
+                                        color: (fileObj.kind && AI_KIND_TAGS[fileObj.kind]?.color) || '#0284c7',
                                         marginInlineEnd: 6,
                                       }}
                                     >
@@ -4831,7 +4803,7 @@ export default function Home() {
               )}
             </div>
           ) : activeTab === 'library' ? (
-            <div className="animate-item">
+            <div>
               <div className="card hero">
                 <div className="hero-top">
                   <div>
@@ -4881,7 +4853,7 @@ export default function Home() {
               {libraryLoading ? (
                 <div className="empty">
                   <div className="big spin-icon">⏳</div>
-                  <p style={{ fontWeight: 700 }}>جاري تحميل ملفات المكتبة...</p>
+                  <p style={{ fontWeight: 600 }}>جاري تحميل ملفات المكتبة...</p>
                 </div>
               ) : filteredLibraryItems.length === 0 ? (
                 <div className="card empty">
@@ -4900,7 +4872,7 @@ export default function Home() {
                   {filteredLibraryItems.map((item) => {
                     if (item.type === 'folder') {
                       return (
-                        <div key={item.id} className="item animate-item">
+                        <div key={item.id} className="item">
                           <div
                             className="item-main"
                             onClick={() => {
@@ -4934,9 +4906,9 @@ export default function Home() {
                     const sizeMB = item.size ? (item.size / (1024 * 1024)).toFixed(1) + ' MB' : 'ملف PDF';
 
                     return (
-                      <div key={item.id} className={`item animate-item ${isSaved ? 'saved' : ''}`}>
+                      <div key={item.id} className={`item ${isSaved ? 'saved' : ''}`}>
                         <div className="item-main" onClick={() => handleOpenGithubFile(item)}>
-                          <div className="icon-box" style={{ background: 'rgba(251, 113, 133, 0.15)' }}>
+                          <div className="icon-box" style={{ background: 'rgba(225, 29, 72, 0.12)' }}>
                             📕
                           </div>
                           <div style={{ minWidth: 0 }}>
@@ -4975,7 +4947,7 @@ export default function Home() {
               )}
             </div>
           ) : activeTab === 'videos' ? (
-            <div className="animate-item">
+            <div>
               <div className="card hero">
                 <div className="hero-top">
                   <div>
@@ -5025,7 +4997,7 @@ export default function Home() {
               {videosLoading ? (
                 <div className="empty">
                   <div className="big spin-icon">⏳</div>
-                  <p style={{ fontWeight: 700 }}>جاري تحميل الفيديوهات...</p>
+                  <p style={{ fontWeight: 600 }}>جاري تحميل الفيديوهات...</p>
                 </div>
               ) : filteredVideosItems.length === 0 ? (
                 <div className="card empty">
@@ -5040,7 +5012,7 @@ export default function Home() {
                   {filteredVideosItems.map((item) => {
                     if (item.type === 'folder') {
                       return (
-                        <div key={item.id} className="item animate-item">
+                        <div key={item.id} className="item">
                           <div
                             className="item-main"
                             onClick={() => {
@@ -5070,12 +5042,12 @@ export default function Home() {
                     }
 
                     return (
-                      <div key={item.id} className="item animate-item">
+                      <div key={item.id} className="item">
                         <div
                           className="item-main"
                           onClick={() => item.url && window.open(item.url, '_blank', 'noopener,noreferrer')}
                         >
-                          <div className="icon-box" style={{ background: 'rgba(239, 68, 68, 0.16)' }}>
+                          <div className="icon-box" style={{ background: 'rgba(220, 38, 38, 0.12)' }}>
                             ▶️
                           </div>
                           <div style={{ minWidth: 0 }}>
@@ -5097,7 +5069,7 @@ export default function Home() {
               )}
             </div>
           ) : (
-            <div className="animate-item">
+            <div>
               <div className="card hero">
                 <div className="hero-top">
                   <div>
@@ -5120,12 +5092,12 @@ export default function Home() {
                 </div>
 
                 {!aiSelectedLecture ? (
-                  <p style={{ fontSize: 12.5, color: 'var(--sub)', lineHeight: 1.7 }}>
+                  <p style={{ fontSize: 13, color: 'var(--sub)', lineHeight: 1.7 }}>
                     اختر أي ملف <strong>PDF أو PowerPoint (pptx) أو Word (docx) أو Excel (xlsx)</strong> من{' '}
                     <strong>مواد الدرايف</strong> أو <strong>قسم التنزيلات</strong> لعمل ملخص أو شرح أو كويز عليه فوراً.
                   </p>
                 ) : aiExtracting ? (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, fontWeight: 700 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, fontWeight: 600 }}>
                     <span className="spin-icon">⏳</span>
                     <span>جاري استخراج النص من الملف...</span>
                   </div>
@@ -5182,11 +5154,11 @@ export default function Home() {
                         return (
                           <div
                             key={item.id || idx}
-                            className="item animate-item"
+                            className="item"
                             onClick={() => handleSelectLectureForAi(item)}
                           >
                             <div className="item-main">
-                              <div className="icon-box" style={{ background: `${meta.color}22` }}>
+                              <div className="icon-box" style={{ background: `${meta.color}1A` }}>
                                 {meta.icon}
                               </div>
                               <div style={{ minWidth: 0 }}>
@@ -5208,7 +5180,7 @@ export default function Home() {
                   <div className="card ai-box">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span className="eyebrow">⚡ أوامر جاهزة للملف</span>
-                      <span style={{ fontSize: 11, color: 'var(--sub)', fontWeight: 700 }}>
+                      <span style={{ fontSize: 11.5, color: 'var(--sub)', fontWeight: 500 }}>
                         تُحفظ للدفعة تلقائياً
                       </span>
                     </div>
@@ -5291,7 +5263,7 @@ export default function Home() {
 
                   <div className="card ai-box">
                     <span className="eyebrow">🚀 متابعة بلا حدود خارج التطبيق</span>
-                    <p style={{ fontSize: 12, color: 'var(--sub)', marginTop: 4 }}>
+                    <p style={{ fontSize: 12.5, color: 'var(--sub)', marginTop: 4 }}>
                       ينسخ نص المحاضرة وسؤالك تلقائياً ويفتحلك الموقع مباشرة:
                     </p>
                     <div className="ext-ai-grid">
@@ -5321,12 +5293,12 @@ export default function Home() {
 
                   {!aiGenerating && aiResponse && (
                     <div
-                      className="card ai-result-card animate-item no-select"
+                      className="card ai-result-card no-select"
                       onCopy={(e) => e.preventDefault()}
                       onCut={(e) => e.preventDefault()}
                       onContextMenu={(e) => e.preventDefault()}
                     >
-                      <SecurityWatermark 'دفتري'} label="{subData?.code" ||/>
+                      <SecurityWatermark label={subData?.code || 'دفتري'} />
 
                       <div
                         style={{
@@ -5357,7 +5329,7 @@ export default function Home() {
                         )}
                       </div>
                       <div style={{ position: 'relative', zIndex: 1 }}>
-                        <FormattedAiContent content="{aiResponse}"/>
+                        <FormattedAiContent content={aiResponse} />
                       </div>
                     </div>
                   )}
