@@ -2919,11 +2919,11 @@ export default function Home() {
         .trim();
 
       let optimizedText = cleanedText;
-      if (cleanedText.length > 14000) {
-        const headPart = cleanedText.slice(0, 8500);
-        const midStart = Math.floor(cleanedText.length / 2) - 1250;
-        const midPart = cleanedText.slice(midStart, midStart + 2500);
-        const tailPart = cleanedText.slice(-3000);
+      if (cleanedText.length > 24000) {
+        const headPart = cleanedText.slice(0, 14000);
+        const midStart = Math.floor(cleanedText.length / 2) - 2500;
+        const midPart = cleanedText.slice(midStart, midStart + 5000);
+        const tailPart = cleanedText.slice(-5000);
         optimizedText = `${headPart}\n...\n${midPart}\n...\n${tailPart}`;
       }
 
