@@ -1753,7 +1753,58 @@ export default function Home() {
   const [pomoMode, setPomoMode] = useState('off');
   const [pomoSecLeft, setPomoSecLeft] = useState(25 * 60);
   const [pomoDoneCount, setPomoDoneCount] = useState(0);
+  const [completedIds, setCompletedIds] = useState({});
 
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('daftary_completed_items_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') setCompletedIds(parsed);
+      }
+    } catch (_) { }
+  }, []);
+
+  const toggleCompletedItem = (item) => {
+    if (!item || !item.id) return;
+    setCompletedIds((prev) => {
+      const next = { ...prev };
+      const willBeDone = !next[item.id];
+      if (willBeDone) {
+        next[item.id] = { name: item.name || '', at: Date.now() };
+      } else {
+        delete next[item.id];
+      }
+      try {
+        localStorage.setItem('daftary_completed_items_v1', JSON.stringify(next));
+      } catch (_) { }
+      try {
+        showToast(
+          willBeDone ? `✅ عاش! تم تسجيل إنجاز: ${item.name}` : `↩️ تم إلغاء إنجاز: ${item.name}`,
+          'ok'
+        );
+      } catch (_) { }
+      return next;
+    });
+  };
+
+  const getFolderStats = (folder) => {
+    let total = 0;
+    let done = 0;
+    const walk = (nodes) => {
+      (nodes || []).forEach((node) => {
+        if (node.type === 'folder') {
+          walk(node.children);
+        } else {
+          total += 1;
+          if (completedIds[node.id]) done += 1;
+        }
+      });
+    };
+    walk(folder?.children);
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+    return { total, done, pct };
+  };
   const playGentleChime = () => {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -6574,38 +6625,84 @@ export default function Home() {
                       filtered.forEach((item, idx) => {
                         if (item.type === 'folder') {
                           const isFolderDownloading = downloadingIds[item.id];
+                          const stats = getFolderStats(item);
                           folderEls.push(
                             renderFolderCard({
                               id: idx,
                               name: item.name,
-                              sub: `يحتوي على ${formatArNum((item.children || []).length)} عناصر`,
+                              sub:
+                                stats.total > 0
+                                  ? `يحتوي على ${formatArNum((item.children || []).length)} عناصر • أنجزت ${formatArNum(stats.done)} من ${formatArNum(stats.total)}`
+                                  : `يحتوي على ${formatArNum((item.children || []).length)} عناصر`,
                               onOpen: () => {
                                 setStack([...stack, item]);
                                 setSearch('');
                                 setFilterType('all');
                               },
                               foot: (
-                                <button
-                                  type="button"
-                                  className="btn sm soft"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    saveEntireFolderOffline(item);
-                                  }}
-                                  disabled={isFolderDownloading}
-                                >
-                                  {isFolderDownloading ? (
-                                    <>
-                                      <Icon name="loader" size={15} className="spin-icon" />
-                                      <span>جاري الحفظ...</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Icon name="download" size={15} />
-                                      <span>تنزيل الكل</span>
-                                    </>
+                                <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                  {stats.total > 0 && (
+                                    <div style={{ width: '100%' }}>
+                                      <div
+                                        style={{
+                                          display: 'flex',
+                                          justifyContent: 'space-between',
+                                          fontSize: '11.5px',
+                                          marginBottom: '4px',
+                                          opacity: 0.9,
+                                        }}
+                                      >
+                                        <span>نسبة الإنجاز</span>
+                                        <strong style={{ color: stats.pct === 100 ? '#4ade80' : '#60a5fa' }}>
+                                          {formatArNum(stats.pct)}%
+                                        </strong>
+                                      </div>
+                                      <div
+                                        style={{
+                                          width: '100%',
+                                          height: '6px',
+                                          borderRadius: '999px',
+                                          background: dark ? 'rgba(148, 163, 184, 0.2)' : '#e2e8f0',
+                                          overflow: 'hidden',
+                                        }}
+                                      >
+                                        <div
+                                          style={{
+                                            width: `${stats.pct}%`,
+                                            height: '100%',
+                                            borderRadius: '999px',
+                                            background:
+                                              stats.pct === 100
+                                                ? '#22c55e'
+                                                : 'linear-gradient(90deg, #2563eb, #38bdf8)',
+                                            transition: 'width 0.3s ease',
+                                          }}
+                                        />
+                                      </div>
+                                    </div>
                                   )}
-                                </button>
+                                  <button
+                                    type="button"
+                                    className="btn sm soft"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      saveEntireFolderOffline(item);
+                                    }}
+                                    disabled={isFolderDownloading}
+                                  >
+                                    {isFolderDownloading ? (
+                                      <>
+                                        <Icon name="loader" size={15} className="spin-icon" />
+                                        <span>جاري الحفظ...</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Icon name="download" size={15} />
+                                        <span>تنزيل الكل</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
                               ),
                             })
                           );
@@ -6616,6 +6713,7 @@ export default function Home() {
                         const isSaved = savedIdsSet.has(item.id);
                         const isBusy = downloadingIds[item.id];
                         const canAi = isAiSupportedFile(item.name, item.mimeType);
+                        const isDone = Boolean(completedIds[item.id]);
 
                         fileEls.push(
                           <article key={idx} className={`file ${isSaved ? 'saved' : ''}`}>
@@ -6623,11 +6721,38 @@ export default function Home() {
                               <button type="button" className="file-main" onClick={() => handleOpenFile(item, false)}>
                                 {renderFileTile({ name: item.name, color: meta.color })}
                                 <span className="file-text">
-                                  <span className="file-name">{item.name}</span>
-                                  <span className="file-meta">{meta.label}</span>
+                                  <span
+                                    className="file-name"
+                                    style={isDone ? { textDecoration: 'line-through', opacity: 0.78 } : undefined}
+                                  >
+                                    {item.name}
+                                  </span>
+                                  <span className="file-meta">
+                                    {meta.label} {isDone ? '• ✓ تمت المذاكرة' : ''}
+                                  </span>
                                 </span>
                               </button>
                               <div className="file-actions">
+                                <button
+                                  type="button"
+                                  className={`btn sm ${isDone ? 'ok' : 'soft'}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleCompletedItem(item);
+                                  }}
+                                  title={isDone ? 'إلغاء علامة الإنجاز' : 'تحديد كـ تمت المذاكرة'}
+                                  style={
+                                    isDone
+                                      ? {
+                                        background: 'rgba(34, 197, 94, 0.18)',
+                                        color: '#4ade80',
+                                        border: '1px solid rgba(34, 197, 94, 0.45)',
+                                      }
+                                      : undefined
+                                  }
+                                >
+                                  <span>{isDone ? '✓ تم' : '○ إنجاز'}</span>
+                                </button>
                                 {canAi && renderAiButton(item)}
                                 <button
                                   type="button"
