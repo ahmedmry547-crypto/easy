@@ -3272,14 +3272,26 @@ export default function Home() {
   };
   const [showNotifPanel, setShowNotifPanel] = useState(false);
   const [notifPerm, setNotifPerm] = useState('default');
+  const [selectedLevel, setSelectedLevel] = useState('1');
 
   useEffect(() => {
     try {
       if (typeof window !== 'undefined' && 'Notification' in window) {
         setNotifPerm(Notification.permission);
       }
+      const savedLvl = localStorage.getItem('daftary_student_level_v1');
+      if (savedLvl === '1' || savedLvl === '2') {
+        setSelectedLevel(savedLvl);
+      }
     } catch (_) { }
   }, []);
+
+  const handleSelectStudentLevel = (lvl) => {
+    setSelectedLevel(lvl);
+    try {
+      localStorage.setItem('daftary_student_level_v1', lvl);
+    } catch (_) { }
+  };
 
   const smartReport = useMemo(() => {
     const rootNode = stack[0];
@@ -3288,6 +3300,9 @@ export default function Home() {
     let doneFiles = 0;
     const unstartedSubjects = [];
     const inProgressSubjects = [];
+
+    const isNonSubjectFolder = (name = '') =>
+      /ملفات الكلية|شئون|شؤون|جداول|أكواد|اكواد|مقررات|خطة|study\s*plan/i.test(name);
 
     const collectFiles = (nodes, bucket) => {
       (nodes || []).forEach((n) => {
@@ -3300,6 +3315,7 @@ export default function Home() {
     };
 
     const inspectSubjectFolder = (subFolder, levelName, subjectsContainerPath) => {
+      if (isNonSubjectFolder(subFolder.name) || isBlockedSecondSem(subFolder.name)) return;
       const files = [];
       collectFiles(subFolder.children, files);
       if (files.length === 0) return;
@@ -3326,74 +3342,80 @@ export default function Home() {
       }
     };
 
-    rootChildren.forEach((levelNode) => {
-      if (levelNode.type !== 'folder' || isBlockedSecondSem(levelNode.name)) return;
+    const targetLevelNode = rootChildren.find((node) => {
+      if (node.type !== 'folder' || isBlockedSecondSem(node.name)) return false;
+      const n = node.name.toLowerCase();
+      if (selectedLevel === '1') {
+        return (n.includes('1') || n.includes('أولى') || n.includes('اولى')) && !n.includes('2');
+      }
+      return n.includes('2') || n.includes('تانية') || n.includes('ثانية');
+    });
 
-      const levelChildren = (levelNode.children || []).filter(
-        (c) => c.type === 'folder' && !isBlockedSecondSem(c.name)
+    if (targetLevelNode) {
+      const levelChildren = (targetLevelNode.children || []).filter(
+        (c) => c.type === 'folder' && !isBlockedSecondSem(c.name) && !isNonSubjectFolder(c.name)
       );
 
-      // لو جوه Level فولدر ترم (زي الترم الأول) وجواه فولدرات المواد، ندخل جواه
       const termFolders = levelChildren.filter((c) =>
-        (c.children || []).some((sub) => sub.type === 'folder' && !isBlockedSecondSem(sub.name))
+        (c.children || []).some(
+          (sub) => sub.type === 'folder' && !isBlockedSecondSem(sub.name) && !isNonSubjectFolder(sub.name)
+        )
       );
 
       if (termFolders.length > 0) {
         termFolders.forEach((termNode) => {
-          const subjectsContainerPath = [rootNode, levelNode, termNode];
+          const subjectsContainerPath = [rootNode, targetLevelNode, termNode];
           (termNode.children || []).forEach((subNode) => {
-            if (subNode.type === 'folder' && !isBlockedSecondSem(subNode.name)) {
-              inspectSubjectFolder(subNode, levelNode.name, subjectsContainerPath);
+            if (subNode.type === 'folder') {
+              inspectSubjectFolder(subNode, targetLevelNode.name, subjectsContainerPath);
             }
           });
         });
       } else {
-        // لو فولدرات المواد موجودة جوه Level مباشرة
-        const subjectsContainerPath = [rootNode, levelNode];
+        const subjectsContainerPath = [rootNode, targetLevelNode];
         levelChildren.forEach((subNode) => {
-          inspectSubjectFolder(subNode, levelNode.name, subjectsContainerPath);
+          inspectSubjectFolder(subNode, targetLevelNode.name, subjectsContainerPath);
         });
       }
-    });
+    }
 
     const minsToday = Math.floor(dailyStudySec / 60);
     const items = [];
+    const levelLabel = selectedLevel === '1' ? 'Level 1' : 'Level 2';
 
     if (minsToday < 10) {
       items.push({
         id: 'status-start',
         type: 'status',
-        title: 'وضعك النهاردة ⏱️',
+        title: `وضعك النهاردة (${levelLabel}) ⏱️`,
         body: `ذاكرت ${formatArNum(minsToday)} دقيقة لحد دلوقتي، وأنجزت ${formatArNum(doneFiles)} من أصل ${formatArNum(totalFiles)} محاضرة. ابدأ جلسة 25 دقيقة عشان تسخّن!`,
       });
     } else {
       items.push({
         id: 'status-good',
         type: 'status',
-        title: 'عاش على مجهودك 🔥',
+        title: `عاش على مجهودك (${levelLabel}) 🔥`,
         body: `ذاكرت النهاردة ${formatArNum(minsToday)} دقيقة (${formatArNum(pomoDoneCount)} جلسات تركيز)، ومخلّص ${formatArNum(doneFiles)} من ${formatArNum(totalFiles)} محاضرة.`,
       });
     }
 
-    // أولاً: المواد اللي الطالب لسه ما فتحهاش ولا ذاكر منها حاجة
-    unstartedSubjects.slice(0, 3).forEach((sub) => {
+    unstartedSubjects.forEach((sub) => {
       items.push({
         id: `unstarted-${sub.id}`,
         type: 'task',
-        title: `مادة «${sub.name}» (${sub.levelName}) لسه ما ذاكرتهاش ⚠️`,
-        body: `المادة دي لسه ما خلّصتش فيها ولا محاضرة (فيها ${formatArNum(sub.total)} ملفات). ادخل على مواد ${sub.levelName} وابدأ فيها!`,
+        title: `مادة «${sub.name}» لسه ما ذاكرتهاش ⚠️`,
+        body: `لسه ما خلّصتش فيها ولا محاضرة (فيها ${formatArNum(sub.total)} ملفات). ادخل على مجلدات المواد واختارها عشان تخلصها!`,
         levelName: sub.levelName,
         subjectsContainerPath: sub.subjectsContainerPath,
       });
     });
 
-    // ثانياً: المواد اللي بدأ فيها ولسه فاضله فيها محاضرات
-    inProgressSubjects.slice(0, 3).forEach((sub) => {
+    inProgressSubjects.forEach((sub) => {
       items.push({
         id: `progress-${sub.id}`,
         type: 'task',
-        title: `كمّل مادة «${sub.name}» (${sub.levelName}) 📚`,
-        body: `أنت ذاكرت ${formatArNum(sub.done)} من ${formatArNum(sub.total)} ملف في المادة دي، ولسه عليك ${formatArNum(sub.remaining)} ملفات.`,
+        title: `كمّل مادة «${sub.name}» 📚`,
+        body: `ذاكرت ${formatArNum(sub.done)} من ${formatArNum(sub.total)} ملف في المادة دي، ولسه عليك ${formatArNum(sub.remaining)} ملفات.`,
         levelName: sub.levelName,
         subjectsContainerPath: sub.subjectsContainerPath,
       });
@@ -3403,8 +3425,8 @@ export default function Home() {
       items.push({
         id: 'all-done',
         type: 'status',
-        title: 'بطل الدفعة 🏆',
-        body: 'أنت مخلّص كل المواد والمحاضرات المتاحة حالياً! راجع بالكويز السريع عشان تثبّت المعلومات.',
+        title: `بطل ${levelLabel} 🏆`,
+        body: 'أنت مخلّص كل مواد الترم المتاحة حالياً! راجع بالكويز السريع عشان تثبّت المعلومات.',
       });
     }
 
@@ -3416,7 +3438,7 @@ export default function Home() {
       inProgressSubjects,
       items,
     };
-  }, [stack, completedIds, dailyStudySec, pomoDoneCount]);
+  }, [stack, completedIds, dailyStudySec, pomoDoneCount, selectedLevel]);
 
   const sendSystemNotification = (title, body) => {
     try {
@@ -3439,7 +3461,7 @@ export default function Home() {
         const firstUnstarted = smartReport.unstartedSubjects[0];
         const firstProg = smartReport.inProgressSubjects[0];
         const text = firstUnstarted
-          ? `مادة «${firstUnstarted.name}» (${firstUnstarted.levelName}) لسه ما ذاكرتهاش — ادخل اختارها وابدأ!`
+          ? `مادة «${firstUnstarted.name}» لسه ما ذاكرتهاش — ادخل اختارها وابدأ!`
           : firstProg
             ? `كمّل مادة «${firstProg.name}» — فاضلك فيها ${firstProg.remaining} ملفات`
             : `ذاكرت ${smartReport.minsToday} دقيقة النهاردة — استمر يا بطل!`;
@@ -3455,14 +3477,14 @@ export default function Home() {
     const timer = setTimeout(() => {
       try {
         const today = getTodayStr();
-        const key = `daftary_ai_nudge_${today}`;
+        const key = `daftary_ai_nudge_${today}_L${selectedLevel}`;
         if (localStorage.getItem(key)) return;
         localStorage.setItem(key, '1');
 
         const firstUnstarted = smartReport.unstartedSubjects[0];
         const firstProg = smartReport.inProgressSubjects[0];
         const msg = firstUnstarted
-          ? `🤖 تنبيه: مادة «${firstUnstarted.name}» (${firstUnstarted.levelName}) لسه ما ذاكرتهاش!`
+          ? `🤖 تنبيه: مادة «${firstUnstarted.name}» لسه ما ذاكرتهاش!`
           : firstProg
             ? `🤖 كمّل مادة «${firstProg.name}» — لسه عليك ${formatArNum(firstProg.remaining)} ملفات`
             : `🤖 عاش! ذاكرت ${formatArNum(smartReport.minsToday)} دقيقة النهاردة ومخلّص كل موادك`;
@@ -3472,7 +3494,7 @@ export default function Home() {
       } catch (_) { }
     }, 5000);
     return () => clearTimeout(timer);
-  }, [smartReport.totalFiles]);
+  }, [smartReport.totalFiles, selectedLevel]);
   const currentFolderObj = savedFolders.find((f) => f.id === currentOfflineFolder);
   const visibleOfflineFolders = useMemo(
     () =>
@@ -6762,7 +6784,57 @@ export default function Home() {
                   ×
                 </button>
               </div>
-
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr',
+                  gap: '8px',
+                  marginBottom: '14px',
+                  padding: '5px',
+                  borderRadius: '12px',
+                  background: dark ? 'rgba(15, 23, 42, 0.9)' : '#f1f5f9',
+                  border: dark ? '1px solid rgba(148, 163, 184, 0.18)' : '1px solid #cbd5e1',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleSelectStudentLevel('1')}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: '9px',
+                    border: 'none',
+                    fontWeight: 700,
+                    fontSize: '13px',
+                    cursor: 'pointer',
+                    background:
+                      selectedLevel === '1'
+                        ? 'linear-gradient(135deg, #2563eb, #1d4ed8)'
+                        : 'transparent',
+                    color: selectedLevel === '1' ? '#ffffff' : 'inherit',
+                  }}
+                >
+                  🎓 سنة أولى (Level 1)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectStudentLevel('2')}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: '9px',
+                    border: 'none',
+                    fontWeight: 700,
+                    fontSize: '13px',
+                    cursor: 'pointer',
+                    background:
+                      selectedLevel === '2'
+                        ? 'linear-gradient(135deg, #2563eb, #1d4ed8)'
+                        : 'transparent',
+                    color: selectedLevel === '2' ? '#ffffff' : 'inherit',
+                  }}
+                >
+                  🎓 سنة تانية (Level 2)
+                </button>
+              </div>
               {notifPerm !== 'granted' && (
                 <div
                   style={{
