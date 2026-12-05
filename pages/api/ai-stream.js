@@ -72,48 +72,53 @@ export default async function handler(req, res) {
       url: "https://api.mistral.ai/v1/chat/completions",
       key,
       model: "mistral-small-latest",
+      isOpenRouter: false,
     })),
     ...OPENROUTER_KEYS.map((key) => ({
       url: "https://openrouter.ai/api/v1/chat/completions",
       key,
       model: "openrouter/free",
+      isOpenRouter: true,
     })),
   ];
 
   let lastError = "كل المفاتيح مشغولة حالياً، حاول مرة أخرى";
 
   for (const item of providers) {
+    let startedStream = false;
     try {
+      const payloadBody = {
+        model: item.model,
+        messages: [
+          {
+            role: "system",
+            content:
+              "أنت مساعد مذاكرة سريع ومباشر. اكتب شرحاً منظماً ومريحاً للعين ومركزاً باللغة العربية الواضحة، وضع المصطلحات الإنجليزية بين قوسين فقط. ممنوع استخدام الجداول أو علامة | أو |---|؛ اعرض كل عنصر في سطور رأسية منظمة.",
+          },
+          { role: "user", content: prompt },
+        ],
+        temperature: 0.3,
+        max_tokens: 2200,
+        stream: true,
+      };
+
+      if (item.isOpenRouter) {
+        payloadBody.reasoning = { exclude: true };
+      }
+
       const upstream = await fetch(item.url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${item.key}`,
         },
-        body: JSON.stringify({
-          model: item.model,
-          messages: [
-            {
-              role: "system",
-              content:
-                "أنت مساعد مذاكرة سريع ومباشر. اكتب شرحاً منظماً ومريحاً للعين ومركزاً باللغة العربية الواضحة، وضع المصطلحات الإنجليزية بين قوسين فقط. ممنوع استخدام الجداول أو علامة | أو |---|؛ اعرض كل عنصر في سطور رأسية منظمة.",
-            },
-            { role: "user", content: prompt },
-          ],
-          temperature: 0.3,
-          max_tokens: 2200,
-          stream: true,
-        }),
+        body: JSON.stringify(payloadBody),
       });
 
       if (!upstream.ok || !upstream.body) {
-        lastError = `خطأ كود ${upstream.status}`;
+        lastError = `خطأ من المزود (${upstream.status})`;
         continue;
       }
-
-      res.setHeader("Content-Type", "text/plain; charset=utf-8");
-      res.setHeader("Cache-Control", "no-cache, no-transform");
-      res.setHeader("X-Accel-Buffering", "no");
 
       const reader = upstream.body.getReader();
       const decoder = new TextDecoder("utf-8");
@@ -133,16 +138,35 @@ export default async function handler(req, res) {
           if (payload === "[DONE]") break;
           try {
             const json = JSON.parse(payload);
+            if (json.error) {
+              lastError = json.error.message || "خطأ في البث";
+              break;
+            }
             const token = json.choices?.[0]?.delta?.content;
             if (token) {
+              if (!startedStream) {
+                startedStream = true;
+                res.setHeader("Content-Type", "text/plain; charset=utf-8");
+                res.setHeader("Cache-Control", "no-cache, no-transform");
+                res.setHeader("X-Accel-Buffering", "no");
+                if (typeof res.flushHeaders === "function") {
+                  res.flushHeaders();
+                }
+              }
               res.write(token);
             }
-          } catch (_) {}
+          } catch (_) { }
         }
       }
 
-      return res.end();
+      if (startedStream) {
+        return res.end();
+      }
+      lastError = "استجابة فارغة من المفتاح، جاري تجربة مفتاح آخر";
     } catch (err) {
+      if (startedStream) {
+        return res.end();
+      }
       lastError = err.message || "خطأ في الاتصال";
     }
   }
