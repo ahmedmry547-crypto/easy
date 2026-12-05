@@ -3465,10 +3465,34 @@ export default function Home() {
     };
   }, [stack, completedIds, dailyStudySec, pomoDoneCount, selectedLevel]);
 
+  const urlBase64ToUint8Array = (base64String) => {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = window.atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; ++i) {
+      outputArray[i] = rawData.charCodeAt(i);
+    }
+    return outputArray;
+  };
+
+  const buildPushSummaryText = () => {
+    const firstUnstarted = smartReport.unstartedSubjects[0];
+    const firstProg = smartReport.inProgressSubjects[0];
+    const lvl = selectedLevel === '2' ? 'Level 2' : 'Level 1';
+    if (firstUnstarted) {
+      return `مادة «${firstUnstarted.name}» (${lvl}) لسه ما ذاكرتهاش — ادخل ابدأ فيها دلوقتي!`;
+    }
+    if (firstProg) {
+      return `كمّل مادة «${firstProg.name}» (${lvl}) — لسه عليك ${formatArNum(firstProg.remaining)} ملفات.`;
+    }
+    return `عاش! مخلّص مواد ${lvl} المتاحة — راجع بالكويز السريع!`;
+  };
+
   const sendSystemNotification = (title, body) => {
     try {
       if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-        new Notification(title, { body });
+        new Notification(title, { body, icon: '/icon-192.png' });
       }
     } catch (_) { }
   };
@@ -3481,21 +3505,71 @@ export default function Home() {
       }
       const res = await Notification.requestPermission();
       setNotifPerm(res);
-      if (res === 'granted') {
-        showToast('🔔 تم تفعيل إشعارات المساعد الذكي بنجاح', 'ok');
-        const firstUnstarted = smartReport.unstartedSubjects[0];
-        const firstProg = smartReport.inProgressSubjects[0];
-        const text = firstUnstarted
-          ? `مادة «${firstUnstarted.name}» لسه ما ذاكرتهاش — ادخل اختارها وابدأ!`
-          : firstProg
-            ? `كمّل مادة «${firstProg.name}» — فاضلك فيها ${firstProg.remaining} ملفات`
-            : `ذاكرت ${smartReport.minsToday} دقيقة النهاردة — استمر يا بطل!`;
-        sendSystemNotification('دفتري • المساعد الذكي 🤖', text);
-      } else {
+      if (res !== 'granted') {
         showToast('تم رفض إذن الإشعارات من المتصفح', 'warn');
+        return;
       }
-    } catch (_) { }
+
+      const summary = buildPushSummaryText();
+
+      if ('serviceWorker' in navigator && 'PushManager' in window) {
+        const reg = await navigator.serviceWorker.register('/sw.js');
+        await navigator.serviceWorker.ready;
+        const vapidPublicKey =
+          process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
+          'BNl2YhlculBGPtH3L9fke6H8iPbD6HYhWmPGxy2HdKQAenDZszuTArOJQemCnUjuWC9MGegnJWtHdxFGssRSpEk';
+
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+          });
+        }
+
+        const subJson = sub.toJSON();
+        localStorage.setItem('daftary_push_endpoint_v1', subJson.endpoint || '');
+
+        await fetch('/api/push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'subscribe',
+            subscription: subJson,
+            level: selectedLevel,
+            summary,
+          }),
+        });
+        showToast('🔔 تم تفعيل إشعارات الخلفية كل 4 ساعات بنجاح!', 'ok');
+      } else {
+        showToast('🔔 تم تفعيل إشعارات المتصفح بنجاح', 'ok');
+        sendSystemNotification('دفتري • المساعد الذكي 🤖', summary);
+      }
+    } catch (err) {
+      showToast('حدث خطأ أثناء تفعيل إشعارات الخلفية', 'warn');
+    }
   };
+
+  useEffect(() => {
+    if (!smartReport.totalFiles) return;
+    const syncTimer = setTimeout(() => {
+      try {
+        const ep = localStorage.getItem('daftary_push_endpoint_v1');
+        if (!ep) return;
+        fetch('/api/push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'sync',
+            endpoint: ep,
+            level: selectedLevel,
+            summary: buildPushSummaryText(),
+          }),
+        }).catch(() => { });
+      } catch (_) { }
+    }, 2000);
+    return () => clearTimeout(syncTimer);
+  }, [smartReport.doneFiles, selectedLevel]);
 
   useEffect(() => {
     if (!smartReport.totalFiles) return;
@@ -3505,17 +3579,8 @@ export default function Home() {
         const key = `daftary_ai_nudge_${today}_L${selectedLevel}`;
         if (localStorage.getItem(key)) return;
         localStorage.setItem(key, '1');
-
-        const firstUnstarted = smartReport.unstartedSubjects[0];
-        const firstProg = smartReport.inProgressSubjects[0];
-        const msg = firstUnstarted
-          ? `🤖 تنبيه: مادة «${firstUnstarted.name}» لسه ما ذاكرتهاش!`
-          : firstProg
-            ? `🤖 كمّل مادة «${firstProg.name}» — لسه عليك ${formatArNum(firstProg.remaining)} ملفات`
-            : `🤖 عاش! ذاكرت ${formatArNum(smartReport.minsToday)} دقيقة النهاردة ومخلّص كل موادك`;
-
+        const msg = `🤖 ${buildPushSummaryText()}`;
         showToast(msg, 'ok');
-        sendSystemNotification('دفتري • تقريرك اليومي', msg);
       } catch (_) { }
     }, 5000);
     return () => clearTimeout(timer);
