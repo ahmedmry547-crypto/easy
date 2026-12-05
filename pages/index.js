@@ -2871,6 +2871,20 @@ export default function Home() {
     setAiWasCached(false);
 
     try {
+      const cleanedText = aiExtractedText
+        .replace(/---\s*صفحة\s*\d+\s*---/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      let optimizedText = cleanedText;
+      if (cleanedText.length > 14000) {
+        const headPart = cleanedText.slice(0, 8500);
+        const midStart = Math.floor(cleanedText.length / 2) - 1250;
+        const midPart = cleanedText.slice(midStart, midStart + 2500);
+        const tailPart = cleanedText.slice(-3000);
+        optimizedText = `${headPart}\n...\n${midPart}\n...\n${tailPart}`;
+      }
+
       const res = await fetch(AI_SCRIPT_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -2878,8 +2892,9 @@ export default function Home() {
           action,
           lectureId: aiSelectedLecture.id || aiSelectedLecture.name,
           lectureName: aiSelectedLecture.name,
-          text: aiExtractedText,
+          text: optimizedText,
           question: action === 'custom' ? aiCustomQuestion.trim() : '',
+          concise: true,
         }),
       });
       const data = await res.json();
