@@ -3282,10 +3282,12 @@ export default function Home() {
   }, []);
 
   const smartReport = useMemo(() => {
-    const rootChildren = stack[0]?.children || [];
+    const rootNode = stack[0];
+    const rootChildren = rootNode?.children || [];
     let totalFiles = 0;
     let doneFiles = 0;
-    const pendingSubjects = [];
+    const unstartedSubjects = [];
+    const inProgressSubjects = [];
 
     const collectFiles = (nodes, bucket) => {
       (nodes || []).forEach((n) => {
@@ -3297,32 +3299,62 @@ export default function Home() {
       });
     };
 
-    rootChildren.forEach((node) => {
-      if (node.type === 'folder') {
-        const files = [];
-        collectFiles(node.children, files);
-        const done = files.filter((f) => completedIds[f.id]).length;
-        const remaining = files.length - done;
-        totalFiles += files.length;
-        doneFiles += done;
-        if (remaining > 0) {
-          const nextItem = files.find((f) => !completedIds[f.id]);
-          pendingSubjects.push({
-            id: node.id,
-            name: node.name,
-            total: files.length,
-            done,
-            remaining,
-            nextItem,
+    const inspectSubjectFolder = (subFolder, levelName, subjectsContainerPath) => {
+      const files = [];
+      collectFiles(subFolder.children, files);
+      if (files.length === 0) return;
+
+      const done = files.filter((f) => completedIds[f.id]).length;
+      const remaining = files.length - done;
+      totalFiles += files.length;
+      doneFiles += done;
+
+      const entry = {
+        id: subFolder.id || `${levelName}-${subFolder.name}`,
+        name: subFolder.name,
+        levelName,
+        total: files.length,
+        done,
+        remaining,
+        subjectsContainerPath,
+      };
+
+      if (done === 0) {
+        unstartedSubjects.push(entry);
+      } else if (remaining > 0) {
+        inProgressSubjects.push(entry);
+      }
+    };
+
+    rootChildren.forEach((levelNode) => {
+      if (levelNode.type !== 'folder' || isBlockedSecondSem(levelNode.name)) return;
+
+      const levelChildren = (levelNode.children || []).filter(
+        (c) => c.type === 'folder' && !isBlockedSecondSem(c.name)
+      );
+
+      // لو جوه Level فولدر ترم (زي الترم الأول) وجواه فولدرات المواد، ندخل جواه
+      const termFolders = levelChildren.filter((c) =>
+        (c.children || []).some((sub) => sub.type === 'folder' && !isBlockedSecondSem(sub.name))
+      );
+
+      if (termFolders.length > 0) {
+        termFolders.forEach((termNode) => {
+          const subjectsContainerPath = [rootNode, levelNode, termNode];
+          (termNode.children || []).forEach((subNode) => {
+            if (subNode.type === 'folder' && !isBlockedSecondSem(subNode.name)) {
+              inspectSubjectFolder(subNode, levelNode.name, subjectsContainerPath);
+            }
           });
-        }
+        });
       } else {
-        totalFiles += 1;
-        if (completedIds[node.id]) doneFiles += 1;
+        // لو فولدرات المواد موجودة جوه Level مباشرة
+        const subjectsContainerPath = [rootNode, levelNode];
+        levelChildren.forEach((subNode) => {
+          inspectSubjectFolder(subNode, levelNode.name, subjectsContainerPath);
+        });
       }
     });
-
-    pendingSubjects.sort((a, b) => b.remaining - a.remaining);
 
     const minsToday = Math.floor(dailyStudySec / 60);
     const items = [];
@@ -3343,26 +3375,47 @@ export default function Home() {
       });
     }
 
-    pendingSubjects.slice(0, 4).forEach((sub) => {
+    // أولاً: المواد اللي الطالب لسه ما فتحهاش ولا ذاكر منها حاجة
+    unstartedSubjects.slice(0, 3).forEach((sub) => {
       items.push({
-        id: `sub-${sub.id}`,
+        id: `unstarted-${sub.id}`,
         type: 'task',
-        title: `وراك ${formatArNum(sub.remaining)} ملفات في «${sub.name}» 📚`,
-        body: sub.nextItem ? `الخطوة الجاية المقترحة: ${sub.nextItem.name}` : 'كمّل باقي محاضرات المادة',
-        nextItem: sub.nextItem,
+        title: `مادة «${sub.name}» (${sub.levelName}) لسه ما ذاكرتهاش ⚠️`,
+        body: `المادة دي لسه ما خلّصتش فيها ولا محاضرة (فيها ${formatArNum(sub.total)} ملفات). ادخل على مواد ${sub.levelName} وابدأ فيها!`,
+        levelName: sub.levelName,
+        subjectsContainerPath: sub.subjectsContainerPath,
       });
     });
 
-    if (totalFiles > 0 && pendingSubjects.length === 0) {
+    // ثانياً: المواد اللي بدأ فيها ولسه فاضله فيها محاضرات
+    inProgressSubjects.slice(0, 3).forEach((sub) => {
+      items.push({
+        id: `progress-${sub.id}`,
+        type: 'task',
+        title: `كمّل مادة «${sub.name}» (${sub.levelName}) 📚`,
+        body: `أنت ذاكرت ${formatArNum(sub.done)} من ${formatArNum(sub.total)} ملف في المادة دي، ولسه عليك ${formatArNum(sub.remaining)} ملفات.`,
+        levelName: sub.levelName,
+        subjectsContainerPath: sub.subjectsContainerPath,
+      });
+    });
+
+    if (totalFiles > 0 && unstartedSubjects.length === 0 && inProgressSubjects.length === 0) {
       items.push({
         id: 'all-done',
         type: 'status',
         title: 'بطل الدفعة 🏆',
-        body: 'أنت مخلّص كل المحاضرات المتاحة حالياً! راجع بالـ كويز السريع عشان تثبّت المعلومات.',
+        body: 'أنت مخلّص كل المواد والمحاضرات المتاحة حالياً! راجع بالكويز السريع عشان تثبّت المعلومات.',
       });
     }
 
-    return { totalFiles, doneFiles, minsToday, pendingSubjects, items };
+    return {
+      totalFiles,
+      doneFiles,
+      minsToday,
+      unstartedSubjects,
+      inProgressSubjects,
+      items,
+    };
   }, [stack, completedIds, dailyStudySec, pomoDoneCount]);
 
   const sendSystemNotification = (title, body) => {
@@ -3383,13 +3436,14 @@ export default function Home() {
       setNotifPerm(res);
       if (res === 'granted') {
         showToast('🔔 تم تفعيل إشعارات المساعد الذكي بنجاح', 'ok');
-        const firstTask = smartReport.pendingSubjects[0];
-        sendSystemNotification(
-          'دفتري • المساعد الذكي 🤖',
-          firstTask
-            ? `ذاكرت ${smartReport.minsToday} دقيقة النهاردة، ولسه وراك ${firstTask.remaining} ملفات في ${firstTask.name}`
-            : `ذاكرت ${smartReport.minsToday} دقيقة النهاردة — استمر يا بطل!`
-        );
+        const firstUnstarted = smartReport.unstartedSubjects[0];
+        const firstProg = smartReport.inProgressSubjects[0];
+        const text = firstUnstarted
+          ? `مادة «${firstUnstarted.name}» (${firstUnstarted.levelName}) لسه ما ذاكرتهاش — ادخل اختارها وابدأ!`
+          : firstProg
+            ? `كمّل مادة «${firstProg.name}» — فاضلك فيها ${firstProg.remaining} ملفات`
+            : `ذاكرت ${smartReport.minsToday} دقيقة النهاردة — استمر يا بطل!`;
+        sendSystemNotification('دفتري • المساعد الذكي 🤖', text);
       } else {
         showToast('تم رفض إذن الإشعارات من المتصفح', 'warn');
       }
@@ -3405,10 +3459,13 @@ export default function Home() {
         if (localStorage.getItem(key)) return;
         localStorage.setItem(key, '1');
 
-        const firstTask = smartReport.pendingSubjects[0];
-        const msg = firstTask
-          ? `🤖 أنت مخلّص ${formatArNum(smartReport.doneFiles)}/${formatArNum(smartReport.totalFiles)} ملف، ولسه وراك ${formatArNum(firstTask.remaining)} في «${firstTask.name}»`
-          : `🤖 عاش! ذاكرت ${formatArNum(smartReport.minsToday)} دقيقة النهاردة ومخلّص كل ملفاتك`;
+        const firstUnstarted = smartReport.unstartedSubjects[0];
+        const firstProg = smartReport.inProgressSubjects[0];
+        const msg = firstUnstarted
+          ? `🤖 تنبيه: مادة «${firstUnstarted.name}» (${firstUnstarted.levelName}) لسه ما ذاكرتهاش!`
+          : firstProg
+            ? `🤖 كمّل مادة «${firstProg.name}» — لسه عليك ${formatArNum(firstProg.remaining)} ملفات`
+            : `🤖 عاش! ذاكرت ${formatArNum(smartReport.minsToday)} دقيقة النهاردة ومخلّص كل موادك`;
 
         showToast(msg, 'ok');
         sendSystemNotification('دفتري • تقريرك اليومي', msg);
@@ -6754,12 +6811,14 @@ export default function Home() {
                   >
                     <strong style={{ display: 'block', fontSize: '14px', marginBottom: '4px' }}>{n.title}</strong>
                     <p style={{ margin: 0, fontSize: '12.5px', opacity: 0.88, lineHeight: 1.55 }}>{n.body}</p>
-                    {n.nextItem && (
+                    {n.subjectsContainerPath && (
                       <button
                         type="button"
                         onClick={() => {
                           setShowNotifPanel(false);
-                          handleOpenFile(n.nextItem, false);
+                          setStack(n.subjectsContainerPath);
+                          setSearch('');
+                          setFilterType('all');
                         }}
                         style={{
                           marginTop: '9px',
@@ -6773,9 +6832,10 @@ export default function Home() {
                           cursor: 'pointer',
                         }}
                       >
-                        افتح المحاضرة وابدأ دلوقتي ←
+                        ادخل على مواد {n.levelName} واختار المادة ←
                       </button>
                     )}
+
                   </div>
                 ))}
               </div>
