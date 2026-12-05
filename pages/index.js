@@ -1514,6 +1514,175 @@ function OfflinePdfCanvasViewer({ blob, protectedMode = false }) {
   );
 }
 
+// =====================================================================
+//  مساعدات الواجهة الجديدة (عرض فقط) — لا تلمس أي منطق بيانات أو تخزين
+// =====================================================================
+
+const TONE_COUNT = 6;
+// لون ثابت لكل مجلد (يُشتق من الاسم) ليتميّز كل «فاصل» في الدفتر
+function toneIndex(name = '') {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 997;
+  return h % TONE_COUNT;
+}
+
+function fileExt(name = '') {
+  const m = /\.([a-z0-9]{1,5})$/i.exec(name);
+  return m ? m[1].toUpperCase() : 'FILE';
+}
+
+function formatArNum(n) {
+  return Number(n || 0).toLocaleString('ar-EG');
+}
+
+function formatArDate(ts) {
+  try {
+    return new Date(Number(ts)).toLocaleDateString('ar-EG', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+  } catch (e) {
+    return '';
+  }
+}
+
+const AI_KIND_ICON = {
+  summary: 'fileText',
+  explain: 'bulb',
+  quiz: 'help',
+  exam: 'exam',
+  custom: 'chat',
+};
+
+const AI_ACTIONS = [
+  { id: 'summary', icon: 'fileText', label: 'ملخص شامل', desc: 'يختصر المحاضرة في نقاط مرتبة' },
+  { id: 'explain', icon: 'bulb', label: 'شرح مبسط', desc: 'يشرح الأفكار الصعبة بكلام سهل' },
+  { id: 'quiz', icon: 'help', label: 'كويز سريع', desc: 'أسئلة قصيرة تقيس فهمك' },
+  { id: 'exam', icon: 'exam', label: 'امتحان متوقع', desc: 'أسئلة على نمط الامتحان' },
+];
+
+const NAV_TABS = [
+  { id: 'drive', label: 'المواد', icon: 'notebook' },
+  { id: 'downloads', label: 'التنزيلات', icon: 'download' },
+  { id: 'library', label: 'المكتبة', icon: 'library' },
+  { id: 'videos', label: 'فيديوهات', icon: 'video' },
+  { id: 'ai', label: 'المساعد الذكي', icon: 'sparkle' },
+];
+
+// أشكال الأيقونات: نص = path، {c:[cx,cy,r]} = دائرة، {r:[x,y,w,h,rx]} = مستطيل
+const FOLDER_PATH =
+  'M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-10z';
+
+const ICON_SHAPES = {
+  notebook: [{ r: [5, 3, 14, 18, 2] }, 'M9 3v18', 'M12.5 8h3', 'M12.5 12h3'],
+  folder: [FOLDER_PATH],
+  folderPlus: [FOLDER_PATH, 'M12 11.5v5', 'M9.5 14h5'],
+  download: ['M12 4v11', 'M7.5 10.8 12 15.3l4.5-4.5', 'M5 19.5h14'],
+  upload: ['M12 16.5v-12', 'M7.5 9 12 4.5 16.5 9', 'M5 19.5h14'],
+  library: [{ r: [4, 4, 4, 16, 1] }, { r: [10, 4, 4, 16, 1] }, 'M15.6 5.4 18.5 4.6l3.4 14.8-2.9.8z'],
+  video: [{ r: [3, 5, 18, 14, 3] }, 'M10 9.3v5.4l4.6-2.7L10 9.3z'],
+  sparkle: [
+    'M12 3.5l1.8 4.9 4.9 1.8-4.9 1.8L12 16.9l-1.8-4.9-4.9-1.8 4.9-1.8L12 3.5z',
+    'M19 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z',
+  ],
+  refresh: [
+    'M20 11.5A8 8 0 0 0 5.6 7.2L3.5 9.5',
+    'M3.5 4.5v5h5',
+    'M4 12.5a8 8 0 0 0 14.4 4.3l2.1-2.3',
+    'M20.5 19.5v-5h-5',
+  ],
+  sun: [
+    { c: [12, 12, 4] },
+    'M12 2.5v2.2',
+    'M12 19.3v2.2',
+    'M4.9 4.9l1.6 1.6',
+    'M17.5 17.5l1.6 1.6',
+    'M2.5 12h2.2',
+    'M19.3 12h2.2',
+    'M4.9 19.1l1.6-1.6',
+    'M17.5 6.5l1.6-1.6',
+  ],
+  moon: ['M20 14.2A8.2 8.2 0 1 1 9.8 4a6.6 6.6 0 0 0 10.2 10.2z'],
+  search: [{ c: [11, 11, 6.5] }, 'M16 16l4.5 4.5'],
+  x: ['M6 6l12 12', 'M18 6 6 18'],
+  plus: ['M12 5v14', 'M5 12h14'],
+  back: ['M4.5 12h15', 'M13.5 6l6 6-6 6'],
+  chevron: ['M14.5 6l-6 6 6 6'],
+  arrowDown: ['M12 4.5v15', 'M6 13.5l6 6 6-6'],
+  lock: [{ r: [5, 11, 14, 9.5, 2.2] }, 'M8.2 11V8.2a3.8 3.8 0 0 1 7.6 0V11'],
+  check: ['M5 12.8l4.6 4.6L19 8'],
+  checkCircle: [{ c: [12, 12, 9] }, 'M8 12.4l2.8 2.8L16 9.8'],
+  alert: ['M12 4 2.8 19.8h18.4L12 4z', 'M12 10v4.4', 'M12 17.1v.1'],
+  info: [{ c: [12, 12, 9] }, 'M12 11v5.2', 'M12 7.9v.1'],
+  trash: ['M4.5 7h15', 'M9.5 7V4.5h5V7', 'M6.5 7l.9 12.5h9.2L17.5 7', 'M10.2 10.8v5.2', 'M13.8 10.8v5.2'],
+  open: ['M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z', { c: [12, 12, 2.8] }],
+  phone: [{ r: [7, 2.5, 10, 19, 2.2] }, 'M12 8v5.5', 'M9.7 11.4 12 13.7l2.3-2.3'],
+  send: ['M21 3 10.5 13.5', 'M21 3l-6.8 18-3.7-7.5L3 9.8 21 3z'],
+  clipboard: [{ r: [5, 4.5, 14, 16.5, 2] }, { r: [9, 2.5, 6, 4, 1] }],
+  fileText: [
+    'M6.5 3h7.8L19 7.7V20a1 1 0 0 1-1 1H6.5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z',
+    'M14 3v5h5',
+    'M8.8 12.5h6.4',
+    'M8.8 16h6.4',
+  ],
+  bulb: [
+    'M9.2 17.5h5.6',
+    'M10 20.5h4',
+    'M12 3.2a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.1v1.4h5v-1.4c0-.8.4-1.6 1.1-2.1A6 6 0 0 0 12 3.2z',
+  ],
+  help: [{ c: [12, 12, 9] }, 'M9.6 9.6a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1.1.9-1.1 1.7', 'M12 16.8v.1'],
+  exam: [{ r: [5, 4.5, 14, 16.5, 2] }, { r: [9, 2.5, 6, 4, 1] }, 'M9 14.2l2.2 2.2 3.9-4'],
+  chat: ['M20.8 12a8.2 8.2 0 0 1-11.9 7.3L3.8 20.5l1.3-4.4A8.2 8.2 0 1 1 20.8 12z'],
+  external: ['M14 4h6v6', 'M20 4l-9 9', 'M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'],
+  clock: [{ c: [12, 12, 9] }, 'M12 7v5.2l3.3 2'],
+  shield: [
+    'M12 3l7.5 2.8v5.7c0 4.4-3.1 8-7.5 9.5-4.4-1.5-7.5-5.1-7.5-9.5V5.8L12 3z',
+    'M8.8 11.8l2.2 2.2 4.2-4.2',
+  ],
+  bolt: ['M13.2 3 5.5 13.4h5.7L10.8 21l7.7-10.4h-5.7L13.2 3z'],
+  ticket: [
+    'M3.5 8.2a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v2.1a2 2 0 0 0 0 3.8v2.1a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-2.1a2 2 0 0 0 0-3.8V8.2z',
+    'M14.5 6.5v2',
+    'M14.5 11v2',
+    'M14.5 15.5v2',
+  ],
+  key: [{ c: [8, 15, 4] }, 'M10.9 12.1 20 3', 'M16.2 6.8l3 3', 'M13.6 9.4l2 2'],
+  bookmark: ['M6.5 3.5h11v17.2L12 16.8l-5.5 3.9V3.5z'],
+  loader: ['M12 3.2a8.8 8.8 0 1 0 8.8 8.8'],
+};
+
+function Icon({ name, size = 20, className = '', strokeWidth = 1.8 }) {
+  const shapes = ICON_SHAPES[name];
+  if (!shapes) return null;
+  return (
+    <svg
+      className={`icon ${className}`.trim()}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {shapes.map((s, i) =>
+        typeof s === 'string' ? (
+          <path key={i} d={s} />
+        ) : s.c ? (
+          <circle key={i} cx={s.c[0]} cy={s.c[1]} r={s.c[2]} />
+        ) : (
+          <rect key={i} x={s.r[0]} y={s.r[1]} width={s.r[2]} height={s.r[3]} rx={s.r[4] || 0} />
+        )
+      )}
+    </svg>
+  );
+}
+
+
 export default function Home() {
   const [tree, setTree] = useState([]);
   const [scriptUrls, setScriptUrls] = useState([]);
@@ -3021,56 +3190,348 @@ export default function Home() {
     f.name.toLowerCase().includes(aiSearch.toLowerCase())
   );
 
-  const renderActivationCard = () => (
-    <div className="card lock-card animate-item">
-      <div className="lock-badge">
-        {isExpiredSub ? '⏳ انتهت صلاحية الاشتراك' : '🔒 الاشتراك مطلوب لفتح باقي الأقسام'}
+
+  // =====================================================================
+  //  الواجهة الجديدة — مشتقات العرض فقط (لا تغيّر أي منطق أو حالة)
+  // =====================================================================
+  const coverState = isSubscribed ? (isOfflineMode ? 'offline' : 'active') : isExpiredSub ? 'expired' : 'none';
+  const daysLeft = isSubscribed
+    ? Math.max(0, Math.ceil((Number(subData.expiresAt) - Date.now()) / 86400000))
+    : 0;
+  const arDays = (n) =>
+    n === 1 ? 'يوم واحد' : n === 2 ? 'يومان' : n >= 3 && n <= 10 ? `${formatArNum(n)} أيام` : `${formatArNum(n)} يوماً`;
+
+  const COVER_COPY = {
+    active: {
+      title: 'اشتراكك فعّال',
+      sub: 'المواد والمكتبة والفيديوهات والمساعد الذكي كلها مفتوحة لك.',
+    },
+    offline: {
+      title: 'أنت بدون إنترنت',
+      sub: 'تظهر لك آخر نسخة محفوظة من المواد، وملفاتك المحفوظة متاحة للقراءة.',
+    },
+    expired: {
+      title: 'انتهى اشتراكك',
+      sub: 'ملفات الـ PDF المحفوظة ما زالت متاحة. أدخل كوداً جديداً لتجديد الاشتراك.',
+    },
+    none: {
+      title: 'فعّل اشتراكك لتبدأ المذاكرة',
+      sub: 'أدخل كود التفعيل لفتح المواد والمكتبة والمساعد الذكي.',
+    },
+  };
+
+  const navIndex = Math.max(
+    0,
+    NAV_TABS.findIndex((t) => t.id === activeTab)
+  );
+
+  const handleNavClick = (id) => {
+    if (id === 'library') {
+      setActiveTab('library');
+      if (isSubscribed && libraryStack[libraryStack.length - 1]?.items?.length === 0) {
+        const target = libraryStack[libraryStack.length - 1] || { name: 'المكتبة', path: 'pdfs' };
+        loadLibraryFolder({ name: target.name, path: target.path }, false, false);
+      }
+    } else if (id === 'videos') {
+      setActiveTab('videos');
+      if (isSubscribed && videosStack[videosStack.length - 1]?.items?.length === 0) {
+        const target = videosStack[videosStack.length - 1] || { name: 'الفيديوهات', path: 'pdfs' };
+        loadVideosFolder({ name: target.name, path: target.path }, false, false);
+      }
+    } else {
+      setActiveTab(id);
+    }
+  };
+
+  // ---------- عناصر عرض صغيرة قابلة لإعادة الاستخدام ----------
+  const renderPageHead = ({ title, sub, actions }) => (
+    <div className="page-head">
+      <div className="page-head-text">
+        <h2 className="page-title">{title}</h2>
+        {sub ? <p className="page-sub">{sub}</p> : null}
       </div>
-      <h2>
-        {isExpiredSub
-          ? 'انتهت مدة الاشتراك على هذا الجهاز'
-          : 'فعّل كود الاشتراك لفتح المواد والمكتبة والمساعد الذكي'}
-      </h2>
-      <p className="lock-desc">
-        {isExpiredSub
-          ? 'يمكنك الاستمرار في قراءة ملفات الـ PDF المحفوظة مسبقاً في قسم التنزيلات، أو إدخال كود جديد لتجديد الاشتراك.'
-          : 'اشتراك السنة بـ 200 جنيه، واشتراك الترم الواحد بـ 100 جنيه. كل كود صالح لطالب واحد وعلى جهاز واحد فقط، ويبقى قسم التنزيلات متاحاً لقراءة الـ PDF المحفوظة مسبقاً.'}
-      </p>
-
-      <form onSubmit={handleActivateCode} className="code-form">
-        <input
-          type="text"
-          className="text-input code-input"
-          value={codeInput}
-          onChange={(e) => {
-            setCodeInput(e.target.value);
-            if (codeError) setCodeError('');
-          }}
-          placeholder="أدخل كود التفعيل (مثال: DF27-XXXXXX)"
-          dir="ltr"
-          disabled={activatingCode}
-        />
-        <button type="submit" className="cta primary" disabled={activatingCode}>
-          {activatingCode ? (
-            <>
-              <span className="spin-icon">⏳</span> جاري التحقق...
-            </>
-          ) : (
-            'تفعيل الكود 🔓'
-          )}
-        </button>
-      </form>
-
-      {codeError && <div className="code-error">⚠️ {codeError}</div>}
+      {actions ? <div className="page-head-actions">{actions}</div> : null}
     </div>
   );
+
+  const renderBackBtn = (onClick) => (
+    <button type="button" className="btn" onClick={onClick}>
+      <Icon name="back" size={17} />
+      <span>رجوع</span>
+    </button>
+  );
+
+  const renderCrumbs = (steps, onPick) => (
+    <nav className="crumbs" aria-label="مسار التصفح">
+      {steps.map((step, i) => (
+        <span key={step.key ?? i} className="crumb-wrap">
+          {i > 0 && <Icon name="chevron" size={14} className="crumb-sep" />}
+          <button
+            type="button"
+            className={`crumb ${i === steps.length - 1 ? 'active' : ''}`}
+            onClick={() => onPick(step, i)}
+          >
+            {step.label}
+          </button>
+        </span>
+      ))}
+    </nav>
+  );
+
+  const renderSearch = (value, onChange, placeholder) => (
+    <div className="search">
+      <Icon name="search" size={18} className="search-ico" />
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        aria-label={placeholder}
+      />
+      {value ? (
+        <button type="button" className="search-clear" onClick={() => onChange('')} aria-label="مسح البحث">
+          <Icon name="x" size={16} />
+        </button>
+      ) : null}
+    </div>
+  );
+
+  const renderEmpty = (icon, title, desc) => (
+    <div className="empty">
+      <span className="empty-ico">
+        <Icon name={icon} size={26} />
+      </span>
+      <p className="empty-title">{title}</p>
+      {desc ? <div className="empty-desc">{desc}</div> : null}
+    </div>
+  );
+
+  const renderLoading = (text) => (
+    <div className="loading" role="status">
+      <div className="loading-msg">
+        <Icon name="loader" size={20} className="spin-icon" />
+        <span>{text}</span>
+      </div>
+      <div className="skeletons" aria-hidden="true">
+        <i />
+        <i />
+        <i />
+        <i />
+      </div>
+    </div>
+  );
+
+  const renderFolderCard = ({ id, name, sub, onOpen, foot }) => (
+    <div key={id} className="folder" style={{ '--tone': `var(--t${toneIndex(name)})` }}>
+      <button type="button" className="folder-main" onClick={onOpen}>
+        <span className="folder-ico">
+          <Icon name="folder" size={26} strokeWidth={1.6} />
+        </span>
+        <span className="folder-text">
+          <span className="folder-name">{name}</span>
+          <span className="folder-sub">{sub}</span>
+        </span>
+      </button>
+      {foot ? <div className="folder-foot">{foot}</div> : null}
+    </div>
+  );
+
+  const renderFileTile = ({ name, color, special }) => (
+    <span className="ft" style={{ '--ft': color, '--ft-soft': `${color}26` }}>
+      <Icon name={special || 'fileText'} size={20} />
+      {special ? null : <b>{fileExt(name)}</b>}
+    </span>
+  );
+
+  const renderSaveLabel = (isBusy, isSaved, idleText) =>
+    isBusy ? (
+      <>
+        <Icon name="loader" size={15} className="spin-icon" />
+        <span>جاري الحفظ</span>
+      </>
+    ) : isSaved ? (
+      <>
+        <Icon name="check" size={15} />
+        <span>محفوظ</span>
+      </>
+    ) : (
+      <>
+        <Icon name="download" size={15} />
+        <span>{idleText}</span>
+      </>
+    );
+
+  const renderAiButton = (item) => (
+    <button
+      type="button"
+      className="btn sm soft icon"
+      onClick={(e) => {
+        e.stopPropagation();
+        handleSelectLectureForAi(item);
+      }}
+      title="اسأل الذكاء الاصطناعي"
+      aria-label="اسأل الذكاء الاصطناعي"
+    >
+      <Icon name="sparkle" size={16} />
+    </button>
+  );
+
+  // ---------- كارت تفعيل الاشتراك (قسيمة قابلة للقص) ----------
+  const renderActivationCard = () => (
+    <section className="coupon">
+      <div className="coupon-main">
+        <span className="status-chip is-danger">
+          {isExpiredSub ? 'انتهت صلاحية الاشتراك' : 'الاشتراك مطلوب لفتح باقي الأقسام'}
+        </span>
+        <h2 className="coupon-title">
+          {isExpiredSub
+            ? 'انتهت مدة الاشتراك على هذا الجهاز'
+            : 'فعّل كود الاشتراك لفتح المواد والمكتبة والمساعد الذكي'}
+        </h2>
+        <p className="coupon-desc">
+          {isExpiredSub
+            ? 'يمكنك الاستمرار في قراءة ملفات الـ PDF المحفوظة مسبقاً في قسم التنزيلات، أو إدخال كود جديد لتجديد الاشتراك.'
+            : 'كل كود صالح لطالب واحد وعلى جهاز واحد فقط، ويبقى قسم التنزيلات متاحاً لقراءة الـ PDF المحفوظة مسبقاً.'}
+        </p>
+        <div className="plans">
+          <div className="plan">
+            <span className="plan-name">الترم الواحد</span>
+            <span className="plan-price">{formatArNum(100)} جنيه</span>
+          </div>
+          <div className="plan plan--best">
+            <span className="plan-name">السنة كاملة</span>
+            <span className="plan-price">{formatArNum(200)} جنيه</span>
+          </div>
+        </div>
+      </div>
+
+      <form onSubmit={handleActivateCode} className="coupon-stub">
+        <label className="stub-label" htmlFor="activation-code">
+          كود التفعيل
+        </label>
+        <div className="code-field">
+          <Icon name="key" size={18} className="code-ico" />
+          <input
+            id="activation-code"
+            type="text"
+            className="code-input"
+            value={codeInput}
+            onChange={(e) => {
+              setCodeInput(e.target.value);
+              if (codeError) setCodeError('');
+            }}
+            placeholder="أدخل كود التفعيل (مثال: DF27-XXXXXX)"
+            dir="ltr"
+            autoComplete="off"
+            spellCheck={false}
+            disabled={activatingCode}
+          />
+        </div>
+        <button type="submit" className="btn primary lg block" disabled={activatingCode}>
+          {activatingCode ? (
+            <>
+              <Icon name="loader" size={18} className="spin-icon" />
+              <span>جاري التحقق...</span>
+            </>
+          ) : (
+            <>
+              <Icon name="ticket" size={18} />
+              <span>تفعيل الكود</span>
+            </>
+          )}
+        </button>
+        {codeError && (
+          <div className="form-error" role="alert">
+            <Icon name="alert" size={17} />
+            <span>{codeError}</span>
+          </div>
+        )}
+      </form>
+    </section>
+  );
+
+  // ---------- غلاف الدفتر: لوحة النظرة السريعة ----------
+  const compactCover = activeTab !== 'drive';
+  const renderCover = () => {
+    const copy = COVER_COPY[coverState];
+    const statusWord =
+      coverState === 'active' || coverState === 'offline' ? 'فعّال' : coverState === 'expired' ? 'منتهي' : 'غير مفعّل';
+    return (
+      <section className={`cover cover--${coverState} ${compactCover ? 'compact' : ''}`} aria-label="ملخص حسابك">
+        <span className="cover-spine" aria-hidden="true" />
+        <div className="cover-copy">
+          <h2 className="cover-title">{copy.title}</h2>
+          {!compactCover && <p className="cover-sub">{copy.sub}</p>}
+        </div>
+
+        <div className="label">
+          <div className="field" style={{ '--i': 0 }}>
+            <span className="field-k">الاشتراك</span>
+            <span className="field-leader" />
+            <span className={`field-v v-${coverState}`}>{statusWord}</span>
+          </div>
+
+          {isSubscribed ? (
+            <div className="field" style={{ '--i': 1 }}>
+              <span className="field-k">المتبقي</span>
+              <span className="field-leader" />
+              <span className="field-v">{arDays(daysLeft)}</span>
+            </div>
+          ) : isExpiredSub && subData?.expiresAt ? (
+            <div className="field" style={{ '--i': 1 }}>
+              <span className="field-k">انتهى في</span>
+              <span className="field-leader" />
+              <span className="field-v">{formatArDate(subData.expiresAt)}</span>
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            className="field is-link"
+            style={{ '--i': 2 }}
+            onClick={() => setActiveTab('downloads')}
+          >
+            <span className="field-k">ملفات محفوظة</span>
+            <span className="field-leader" />
+            <span className="field-v">{formatArNum(savedFiles.length)}</span>
+          </button>
+
+          {isSubscribed && (
+            <button
+              type="button"
+              className="field is-link"
+              style={{ '--i': 3 }}
+              onClick={() => setActiveTab('ai')}
+            >
+              <span className="field-k">أسئلة اليوم</span>
+              <span className="field-leader" />
+              <span className="field-v">
+                {formatArNum(remainingQuestions)} من {formatArNum(DAILY_AI_LIMIT)}
+              </span>
+            </button>
+          )}
+        </div>
+      </section>
+    );
+  };
+
+  // ---------- ملف مفتوح في العارض: اسم الخانة الظاهرة ----------
+  const viewerStatusNode = isProtectedFile ? (
+    <span className="s s-warn">
+      <Icon name="lock" size={13} /> محمي — للقراءة داخل التطبيق فقط
+    </span>
+  ) : activeFile?.isLocal ? (
+    <span className="s">
+      <Icon name="bolt" size={13} /> يعمل بدون إنترنت من ذاكرة التطبيق
+    </span>
+  ) : null;
+
   return (
     <>
       <Head>
         <title>دفتري | المنصة الدراسية</title>
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5" />
-        <meta name="theme-color" content={dark ? '#11201b' : '#f1f5ef'} />
-        <meta name="description" content="دفتري — منصة المحاضرات والملخصات والمراجعة الذكية." />
+        <meta name="theme-color" content={dark ? '#0B1129' : '#F4F6FA'} />
         <link rel="manifest" href="/manifest.json" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
@@ -3083,37 +3544,38 @@ export default function Home() {
       <style jsx global>{`
         * {
           box-sizing: border-box;
+          margin: 0;
+          padding: 0;
           -webkit-tap-highlight-color: transparent;
         }
         html,
         body {
-          min-height: 100%;
-          margin: 0;
-          background: #f1f5ef;
+          background: #0b1129;
+        }
+        html:has(.app[data-theme='light']),
+        html:has(.app[data-theme='light']) body {
+          background: #f4f6fa;
         }
         body {
+          font-family: 'IBM Plex Sans Arabic', 'Cairo', 'Segoe UI', Tahoma, system-ui, sans-serif;
           overflow-x: hidden;
-          font-family: 'IBM Plex Sans Arabic', 'Cairo', sans-serif;
         }
         button,
         input,
-        textarea,
-        select {
-          font: inherit;
+        select,
+        textarea {
+          font-family: inherit;
         }
         button {
           color: inherit;
         }
-        button:focus-visible,
-        input:focus-visible,
-        textarea:focus-visible,
-        select:focus-visible {
-          outline: 3px solid rgba(90, 191, 153, 0.72);
-          outline-offset: 3px;
-        }
-        ::selection {
-          color: #10231c;
-          background: #9de1c3;
+
+        /* ---------- حماية المحتوى (كما هي) ---------- */
+        .no-select,
+        .no-select * {
+          user-select: none !important;
+          -webkit-user-select: none !important;
+          -webkit-touch-callout: none !important;
         }
         @media print {
           body {
@@ -3121,1955 +3583,2288 @@ export default function Home() {
           }
         }
 
-        .app {
-          --bg: #101d19;
-          --surface: #182722;
-          --surface-raised: #20332d;
-          --surface-soft: #1b2d27;
-          --border: rgba(226, 242, 232, 0.12);
-          --border-strong: rgba(226, 242, 232, 0.2);
-          --text: #eff5ef;
-          --muted: #a0b4a9;
-          --accent: #92d9b7;
-          --accent-deep: #15382d;
-          --accent-soft: rgba(128, 207, 167, 0.13);
-          --gold: #e2bd75;
-          --gold-soft: rgba(226, 189, 117, 0.15);
-          --danger: #f08b7a;
-          --danger-soft: rgba(240, 139, 122, 0.14);
-          --ok: #8edab5;
-          --ok-soft: rgba(142, 218, 181, 0.14);
-          --input: #13221d;
-          --nav-bg: rgba(22, 37, 31, 0.94);
-          --banner-bg: #1b3c31;
-          --banner-text: #f4f8f1;
-          --banner-muted: #bfd0c5;
-          --shadow: 0 16px 44px rgba(0, 0, 0, 0.19);
-          position: relative;
-          min-height: 100vh;
-          overflow-x: hidden;
-          padding-bottom: 124px;
-          color: var(--text);
-          background: var(--bg);
-          direction: rtl;
-          isolation: isolate;
-          transition: background-color 220ms ease, color 220ms ease;
+        /* ---------- ورقة الـ docx (يستخدمها عارض الأوفيس) ---------- */
+        .docx-paper h1,
+        .docx-paper h2,
+        .docx-paper h3 {
+          margin: 14px 0 8px;
+          color: #1e1b4b;
         }
-        .app::before {
-          position: absolute;
-          z-index: -1;
-          inset: 0;
-          content: '';
-          pointer-events: none;
-          opacity: 0.13;
-          background: repeating-linear-gradient(
-            to bottom,
-            transparent 0,
-            transparent 39px,
-            rgba(154, 194, 169, 0.08) 40px
-          );
-          mask-image: linear-gradient(to bottom, black 0, transparent 82%);
+        .docx-paper p {
+          margin-bottom: 10px;
         }
+        .docx-paper ul,
+        .docx-paper ol {
+          padding-inline-start: 22px;
+          margin-bottom: 10px;
+        }
+        .docx-paper table {
+          width: 100%;
+          border-collapse: collapse;
+          margin: 12px 0;
+          font-size: 13.5px;
+        }
+        .docx-paper td,
+        .docx-paper th {
+          border: 1px solid #cbd5db;
+          padding: 7px 10px;
+        }
+        .docx-paper img {
+          max-width: 100%;
+          height: auto;
+          border-radius: 8px;
+          margin: 8px 0;
+        }
+
+        /* =====================================================
+           الألوان: حبر أزرق على ورق مربعات، وهامش أحمر وقلم تظليل
+           ===================================================== */
+        .app,
         .app[data-theme='light'] {
-          --bg: #f1f5ef;
-          --surface: #ffffff;
-          --surface-raised: #ffffff;
-          --surface-soft: #e9f0e9;
-          --border: #d9e4db;
-          --border-strong: #c7d6ca;
-          --text: #182820;
-          --muted: #66776d;
-          --accent: #15765e;
-          --accent-deep: #0b604b;
-          --accent-soft: #e1f1e8;
-          --gold: #9c6c26;
-          --gold-soft: #f6edda;
-          --danger: #b85348;
-          --danger-soft: #f9e9e5;
-          --ok: #197254;
-          --ok-soft: #e0f1e8;
-          --input: #f7faf6;
-          --nav-bg: rgba(255, 255, 255, 0.95);
-          --banner-bg: #deeee3;
-          --banner-text: #17362a;
-          --banner-muted: #4f6d5d;
-          --shadow: 0 16px 40px rgba(39, 70, 49, 0.08);
+          --paper: #f4f6fa;
+          --paper-glass: rgba(244, 246, 250, 0.86);
+          --sheet: #ffffff;
+          --sheet-2: #eef1f8;
+          --ink: #141a3c;
+          --ink-2: #4a5378;
+          --ink-3: #7a83a6;
+          --line: #dce1ee;
+          --line-strong: #bcc4dc;
+          --grid: rgba(36, 70, 217, 0.07);
+          --blue: #2446d9;
+          --blue-ink: #1b35b0;
+          --blue-soft: rgba(36, 70, 217, 0.09);
+          --on-blue: #ffffff;
+          --red: #d8323a;
+          --red-soft: rgba(216, 50, 58, 0.09);
+          --green: #12805a;
+          --green-soft: rgba(18, 128, 90, 0.1);
+          --green-line: rgba(18, 128, 90, 0.45);
+          --amber: #a85f00;
+          --amber-soft: rgba(184, 110, 0, 0.12);
+          --mark: #ffe266;
+          --cover: #1f3dc4;
+          --cover-2: #162b94;
+          --shadow: 0 1px 0 rgba(20, 26, 60, 0.05), 0 10px 26px -14px rgba(20, 26, 60, 0.22);
+          --dock-bg: rgba(255, 255, 255, 0.9);
+          --t0: #2446d9;
+          --t1: #d8323a;
+          --t2: #12805a;
+          --t3: #c77700;
+          --t4: #6d45d6;
+          --t5: #0e8da3;
         }
-        .app[data-theme='light']::before {
-          opacity: 0.33;
-          background: repeating-linear-gradient(
-            to bottom,
-            transparent 0,
-            transparent 39px,
-            rgba(36, 91, 62, 0.055) 40px
-          );
+        .app[data-theme='dark'] {
+          --paper: #0b1129;
+          --paper-glass: rgba(11, 17, 41, 0.86);
+          --sheet: #121a3a;
+          --sheet-2: #19224a;
+          --ink: #e9edff;
+          --ink-2: #a8b2dc;
+          --ink-3: #7480b0;
+          --line: #25305e;
+          --line-strong: #36427c;
+          --grid: rgba(138, 166, 255, 0.065);
+          --blue: #8aa6ff;
+          --blue-ink: #aebfff;
+          --blue-soft: rgba(138, 166, 255, 0.14);
+          --on-blue: #0b1129;
+          --red: #ff7c82;
+          --red-soft: rgba(255, 124, 130, 0.13);
+          --green: #4fd69c;
+          --green-soft: rgba(79, 214, 156, 0.13);
+          --green-line: rgba(79, 214, 156, 0.4);
+          --amber: #ffc24d;
+          --amber-soft: rgba(255, 194, 77, 0.14);
+          --mark: rgba(255, 214, 64, 0.28);
+          --cover: #2b49d8;
+          --cover-2: #1f37ae;
+          --shadow: 0 1px 0 rgba(0, 0, 0, 0.35), 0 14px 30px -16px rgba(0, 0, 0, 0.7);
+          --dock-bg: rgba(18, 26, 58, 0.92);
+          --t0: #8aa6ff;
+          --t1: #ff8a8e;
+          --t2: #4fd69c;
+          --t3: #ffc24d;
+          --t4: #b79cff;
+          --t5: #4fd3e8;
         }
+
+        .app {
+          position: relative;
+          isolation: isolate;
+          min-height: 100vh;
+          min-height: 100dvh;
+          padding-bottom: 124px;
+          color: var(--ink);
+          background: var(--paper);
+          font-family: 'IBM Plex Sans Arabic', 'Cairo', 'Segoe UI', Tahoma, system-ui, sans-serif;
+          font-size: 15px;
+          line-height: 1.7;
+          transition: background-color 0.25s ease, color 0.25s ease;
+        }
+        /* ورق مربعات */
+        .app::before {
+          content: '';
+          position: fixed;
+          inset: 0;
+          z-index: 0;
+          pointer-events: none;
+          background-image: linear-gradient(var(--grid) 1px, transparent 1px),
+            linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+          background-size: 28px 28px;
+          -webkit-mask-image: linear-gradient(#000 0%, #000 55%, transparent 100%);
+          mask-image: linear-gradient(#000 0%, #000 55%, transparent 100%);
+        }
+        /* خط الهامش الأحمر */
+        .app::after {
+          content: '';
+          position: fixed;
+          top: 0;
+          bottom: 0;
+          inset-inline-start: 8px;
+          width: 1px;
+          z-index: 0;
+          pointer-events: none;
+          background: var(--red);
+          opacity: 0.28;
+        }
+        @media (min-width: 1200px) {
+          .app::after {
+            inset-inline-start: calc((100vw - 1120px) / 2 - 14px);
+          }
+        }
+
+        :focus-visible {
+          outline: 2px solid var(--blue);
+          outline-offset: 2px;
+          border-radius: 6px;
+        }
+        .icon {
+          display: block;
+          flex: none;
+        }
+        .flip {
+          transform: scaleX(-1);
+        }
+
+        /* ---------- حقوق الطبع (حماية) ---------- */
         .bg-copyright {
           position: fixed;
-          z-index: -1;
           inset: 0;
+          z-index: 0;
+          pointer-events: none;
           display: flex;
           flex-direction: column;
+          justify-content: space-between;
           align-items: center;
-          justify-content: space-around;
-          overflow: hidden;
-          padding: 100px 16px;
-          color: var(--muted);
-          opacity: 0.035;
-          font-size: 15px;
+          padding: 96px 16px 100px;
+          opacity: 0.045;
           font-weight: 700;
+          font-size: 16px;
           text-align: center;
-          pointer-events: none;
           user-select: none;
         }
-        .no-select,
-        .no-select * {
-          user-select: none !important;
-          -webkit-user-select: none !important;
-          -webkit-touch-callout: none !important;
+        .app[data-theme='light'] .bg-copyright {
+          opacity: 0.055;
         }
-
-        .app-header {
-          position: sticky;
-          top: 0;
-          z-index: 50;
-          border-bottom: 1px solid var(--border);
-          background: color-mix(in srgb, var(--bg) 90%, transparent);
-          backdrop-filter: blur(18px);
-          -webkit-backdrop-filter: blur(18px);
-        }
-        .header-row {
-          width: min(1220px, calc(100% - 44px));
-          min-height: 76px;
-          margin-inline: auto;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 16px;
-        }
-        .brand-button {
-          display: inline-flex;
-          align-items: center;
-          gap: 12px;
-          min-width: 0;
-          padding: 0;
-          border: 0;
-          color: var(--text);
-          background: transparent;
-          text-align: right;
-          cursor: pointer;
-        }
-        .brand-mark {
-          display: grid;
-          place-items: center;
-          width: 46px;
-          height: 46px;
-          flex: 0 0 auto;
-          border: 1px solid rgba(146, 217, 183, 0.28);
-          border-radius: 15px 15px 15px 5px;
-          color: var(--accent);
-          background: var(--accent-soft);
-          transition: transform 180ms ease, border-radius 180ms ease;
-        }
-        .brand-button:hover .brand-mark {
-          transform: translateY(-2px) rotate(-3deg);
-          border-radius: 10px 16px 10px 16px;
-        }
-        .brand-mark svg {
-          width: 28px;
-          height: 28px;
-        }
-        .brand-copy {
-          min-width: 0;
-          display: flex;
-          flex-direction: column;
-          line-height: 1.3;
-        }
-        .brand-copy strong {
-          font-size: 21px;
-          font-weight: 700;
-          letter-spacing: -0.5px;
-        }
-        .brand-copy span {
-          color: var(--muted);
-          font-size: 11px;
-          font-weight: 500;
-        }
-        .header-actions {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-        }
-        .header-action {
-          min-height: 42px;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 8px;
-          padding: 0 13px;
-          border: 1px solid var(--border);
-          border-radius: 14px;
-          color: var(--text);
-          background: var(--surface);
-          font-size: 12px;
-          font-weight: 600;
-          cursor: pointer;
-          transition: transform 160ms ease, border-color 160ms ease, background 160ms ease;
-        }
-        .header-action:hover {
-          transform: translateY(-1px);
-          border-color: var(--border-strong);
-          background: var(--surface-raised);
-        }
-        .header-action:active,
-        .btn:active,
-        .nav-btn:active {
-          transform: scale(0.97);
-        }
-        .header-action:disabled {
-          cursor: wait;
-          opacity: 0.64;
-        }
-        .header-action-icon {
-          font-size: 16px;
-          line-height: 1;
-        }
-
-        .main {
-          position: relative;
-          z-index: 1;
-          width: min(1220px, calc(100% - 44px));
-          margin: 26px auto 0;
-          padding-bottom: 30px;
-        }
-        .overview-banner {
-          position: relative;
-          display: grid;
-          grid-template-columns: minmax(0, 1.12fr) minmax(280px, 0.88fr);
-          gap: 28px;
-          align-items: stretch;
-          min-height: 234px;
-          margin-bottom: 40px;
-          padding: 29px 32px;
-          overflow: hidden;
-          border: 1px solid rgba(149, 202, 168, 0.2);
-          border-radius: 26px 26px 8px 26px;
-          color: var(--banner-text);
-          background: var(--banner-bg);
-          box-shadow: 0 18px 38px rgba(0, 0, 0, 0.1);
-        }
-        .overview-banner::before {
-          position: absolute;
-          top: 26px;
-          right: 0;
-          bottom: 26px;
-          width: 4px;
-          content: '';
-          border-radius: 5px 0 0 5px;
-          background: var(--accent);
-        }
-        .overview-banner::after {
-          position: absolute;
-          left: -74px;
-          bottom: -132px;
-          width: 280px;
-          height: 280px;
-          content: '';
-          border: 1px solid rgba(180, 224, 194, 0.12);
-          border-radius: 50%;
-          box-shadow: 0 0 0 24px rgba(180, 224, 194, 0.025), 0 0 0 50px rgba(180, 224, 194, 0.025);
-          pointer-events: none;
-        }
-        .overview-main,
-        .overview-rail {
-          position: relative;
-          z-index: 1;
-        }
-        .overview-main {
-          display: flex;
-          flex-direction: column;
-          align-items: flex-start;
-          justify-content: center;
-        }
-        .overview-kicker {
-          display: inline-flex;
-          align-items: center;
-          gap: 9px;
-          margin-bottom: 11px;
-          color: var(--banner-muted);
-          font-size: 12px;
-          font-weight: 600;
-        }
-        .overview-kicker-mark {
-          width: 8px;
-          height: 8px;
-          border-radius: 2px;
-          background: var(--accent);
-          box-shadow: 0 0 0 4px rgba(146, 217, 183, 0.11);
-        }
-        .overview-main h2 {
-          max-width: 650px;
-          margin: 0;
-          font-size: clamp(25px, 3vw, 35px);
-          line-height: 1.38;
-          font-weight: 700;
-          letter-spacing: -0.6px;
-        }
-        .overview-main p {
-          max-width: 570px;
-          margin: 8px 0 17px;
-          color: var(--banner-muted);
-          font-size: 13px;
-          line-height: 1.8;
-        }
-        .overview-status-row {
-          display: flex;
-          flex-wrap: wrap;
-          align-items: center;
-          gap: 8px;
-        }
-        .overview-status {
-          display: inline-flex;
-          align-items: center;
-          gap: 7px;
-          min-height: 29px;
-          padding: 4px 10px;
-          border: 1px solid rgba(226, 242, 232, 0.16);
-          border-radius: 999px;
-          color: var(--banner-text);
-          background: rgba(6, 22, 17, 0.16);
-          font-size: 11px;
-          font-weight: 600;
-        }
-        .overview-status-dot {
-          width: 7px;
-          height: 7px;
-          border-radius: 50%;
-          background: var(--accent);
-        }
-        .overview-status.offline .overview-status-dot {
-          background: var(--gold);
-        }
-        .overview-status.locked .overview-status-dot {
-          background: #f08b7a;
-        }
-        .overview-rail {
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          align-items: stretch;
-          border-inline-start: 1px solid rgba(226, 242, 232, 0.16);
-        }
-        .overview-metric {
-          min-width: 0;
-          display: flex;
-          flex-direction: column;
-          justify-content: center;
-          gap: 5px;
-          padding: 12px 22px;
-        }
-        .overview-metric + .overview-metric {
-          border-inline-start: 1px solid rgba(226, 242, 232, 0.16);
-        }
-        .overview-metric-label {
-          color: var(--banner-muted);
-          font-size: 11px;
-          font-weight: 600;
-        }
-        .overview-metric-value {
-          display: flex;
-          align-items: baseline;
-          gap: 8px;
-          color: var(--banner-text);
-          font-size: 23px;
-          font-weight: 700;
-          line-height: 1.3;
-        }
-        .overview-metric-value.count {
-          font-size: 36px;
-          letter-spacing: -1px;
-        }
-        .overview-metric-note {
-          color: var(--banner-muted);
-          font-size: 11px;
-          line-height: 1.6;
-        }
-        .metric-marker {
-          width: 30px;
-          height: 30px;
-          display: grid;
-          place-items: center;
-          margin-bottom: 3px;
-          border: 1px solid rgba(226, 242, 232, 0.16);
-          border-radius: 10px 10px 10px 3px;
-          color: var(--accent);
-          font-size: 15px;
-        }
-
-        .page-section {
-          margin-bottom: 32px;
-          animation: sectionEnter 240ms ease both;
-        }
-        @keyframes sectionEnter {
-          from { opacity: 0.5; transform: translateY(5px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-        .section-heading {
-          display: flex;
-          align-items: flex-end;
-          justify-content: space-between;
-          gap: 20px;
-          margin-bottom: 20px;
-          padding-bottom: 18px;
-          border-bottom: 1px solid var(--border);
-        }
-        .section-heading-main {
-          min-width: 0;
-          display: flex;
-          align-items: center;
-          gap: 15px;
-        }
-        .section-mark {
-          width: 48px;
-          height: 48px;
-          display: grid;
-          place-items: center;
-          flex: 0 0 auto;
-          border: 1px solid var(--border);
-          border-radius: 16px 16px 16px 5px;
-          color: var(--accent);
-          background: var(--accent-soft);
-          font-size: 21px;
-        }
-        .section-overline {
-          display: block;
-          margin-bottom: 3px;
-          color: var(--muted);
-          font-size: 11px;
-          font-weight: 600;
-        }
-        .section-heading h2 {
-          margin: 0;
-          color: var(--text);
-          font-size: clamp(22px, 2.5vw, 28px);
-          line-height: 1.35;
-          font-weight: 700;
-          letter-spacing: -0.4px;
-          overflow-wrap: anywhere;
-        }
-        .section-heading p {
-          margin: 4px 0 0;
-          color: var(--muted);
-          font-size: 12px;
-          line-height: 1.65;
-        }
-        .section-heading-actions {
-          display: flex;
-          align-items: center;
-          justify-content: flex-end;
-          flex-wrap: wrap;
-          gap: 8px;
-        }
-        .section-count {
-          display: inline-flex;
-          align-items: center;
-          gap: 7px;
-          min-height: 36px;
-          padding: 0 12px;
-          border: 1px solid var(--border);
-          border-radius: 12px;
-          color: var(--muted);
-          background: var(--surface);
-          font-size: 11px;
-          font-weight: 600;
-          white-space: nowrap;
-        }
-        .section-count strong {
-          color: var(--text);
-          font-weight: 700;
-        }
-
-        .btn,
-        .cta {
-          position: relative;
-          min-height: 40px;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 7px;
-          padding: 8px 13px;
-          border: 1px solid var(--border);
-          border-radius: 12px;
-          color: var(--text);
-          background: var(--surface);
-          font-size: 12px;
-          font-weight: 600;
-          line-height: 1.4;
-          text-align: center;
-          text-decoration: none;
-          white-space: nowrap;
-          cursor: pointer;
-          transition: transform 150ms ease, border-color 160ms ease, color 160ms ease, background 160ms ease, box-shadow 160ms ease;
-        }
-        .btn:hover,
-        .cta:hover {
-          border-color: var(--border-strong);
-          background: var(--surface-raised);
-        }
-        .btn:disabled,
-        .cta:disabled {
-          opacity: 0.48;
-          cursor: not-allowed;
-          transform: none;
-        }
-        .btn-primary,
-        .cta.primary {
-          border-color: transparent;
-          color: #10251d;
-          background: var(--accent);
-          font-weight: 700;
-          box-shadow: 0 5px 15px rgba(23, 118, 94, 0.13);
-        }
-        .btn-primary:hover,
-        .cta.primary:hover {
-          border-color: transparent;
-          color: #10251d;
-          background: color-mix(in srgb, var(--accent) 87%, white);
-          box-shadow: 0 8px 18px rgba(23, 118, 94, 0.18);
-        }
-        .btn-soft,
-        .cta.secondary {
-          border-color: var(--border);
-          color: var(--text);
-          background: var(--surface-soft);
-        }
-        .btn-quiet {
-          color: var(--accent);
-          border-color: transparent;
-          background: var(--accent-soft);
-        }
-        .btn-done {
-          color: var(--ok);
-          border-color: rgba(82, 172, 126, 0.26);
-          background: var(--ok-soft);
-        }
-        .btn-danger {
-          color: var(--danger);
-          border-color: rgba(221, 110, 98, 0.18);
-          background: var(--danger-soft);
-        }
-        .btn-icon {
-          width: 40px;
-          min-width: 40px;
-          padding-inline: 0;
-          font-size: 16px;
-        }
-        .pill-btn {
-          min-height: 37px;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 6px;
-          padding: 7px 12px;
-          border: 1px solid var(--border);
-          border-radius: 11px;
-          color: var(--text);
-          background: var(--surface-soft);
-          font-size: 11px;
-          font-weight: 600;
-          cursor: pointer;
-        }
-        .pill-btn:disabled {
-          opacity: 0.5;
-          cursor: not-allowed;
-        }
-        .pill-btn.ok { color: var(--ok); background: var(--ok-soft); }
-        .pill-btn.danger { color: var(--danger); background: var(--danger-soft); }
-        .pill-btn.soft { color: var(--accent); background: var(--accent-soft); }
-        .badge {
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-          max-width: 100%;
-          padding: 4px 9px;
-          border-radius: 8px;
-          color: var(--text);
-          background: var(--surface-soft);
-          font-size: 10px;
-          font-weight: 600;
-          line-height: 1.45;
-        }
-
-        .breadcrumb-row {
-          display: flex;
-          flex-wrap: wrap;
-          align-items: center;
-          gap: 4px;
-          min-height: 32px;
-          margin: -5px 0 17px;
-        }
-        .breadcrumb-item {
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-        }
-        .breadcrumb-button {
-          max-width: min(240px, 50vw);
-          overflow: hidden;
-          padding: 5px 9px;
-          border: 0;
-          border-radius: 8px;
-          color: var(--muted);
-          background: transparent;
-          font-size: 11px;
-          font-weight: 600;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-          cursor: pointer;
-        }
-        .breadcrumb-button:hover,
-        .breadcrumb-button.active {
-          color: var(--accent);
-          background: var(--accent-soft);
-        }
-        .breadcrumb-separator {
-          color: var(--muted);
-          font-size: 12px;
-          opacity: 0.7;
-        }
-        .drive-toolbar,
-        .content-toolbar {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 12px;
-          margin-bottom: 20px;
-        }
-        .search-control {
-          min-width: 200px;
-          min-height: 47px;
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          flex: 1 1 360px;
-          padding: 0 13px;
-          border: 1px solid var(--border);
-          border-radius: 14px;
-          color: var(--muted);
-          background: var(--input);
-          transition: border-color 160ms ease, box-shadow 160ms ease;
-        }
-        .search-control:focus-within {
-          border-color: var(--accent);
-          box-shadow: 0 0 0 3px var(--accent-soft);
-        }
-        .search-symbol {
-          color: var(--accent);
-          font-size: 16px;
-          line-height: 1;
-        }
-        .search-input {
-          width: 100%;
-          min-width: 0;
-          height: 43px;
-          padding: 0;
-          border: 0;
-          outline: 0;
-          color: var(--text);
-          background: transparent;
-          font-size: 12px;
-          font-weight: 500;
-        }
-        .search-input::placeholder {
-          color: var(--muted);
-          opacity: 0.8;
-        }
-        .search-input:focus-visible { outline: none; }
-        .search-clear {
-          width: 27px;
-          height: 27px;
-          display: grid;
-          place-items: center;
-          flex: 0 0 auto;
-          border: 0;
-          border-radius: 8px;
-          color: var(--muted);
-          background: transparent;
-          font-size: 17px;
-          cursor: pointer;
-        }
-        .search-clear:hover { color: var(--text); background: var(--surface-soft); }
-        .filter-tabs {
-          display: flex;
-          align-items: center;
-          gap: 4px;
-          padding: 4px;
-          border: 1px solid var(--border);
-          border-radius: 14px;
-          background: var(--surface);
-        }
-        .filter-tab {
-          min-height: 37px;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          gap: 6px;
-          padding: 6px 12px;
-          border: 0;
-          border-radius: 10px;
-          color: var(--muted);
-          background: transparent;
-          font-size: 11px;
-          font-weight: 600;
-          white-space: nowrap;
-          cursor: pointer;
-          transition: color 150ms ease, background 150ms ease;
-        }
-        .filter-tab:hover { color: var(--text); }
-        .filter-tab.active {
-          color: var(--accent-deep);
-          background: var(--accent-soft);
-          box-shadow: inset 0 0 0 1px rgba(39, 127, 95, 0.1);
-        }
-        .filter-count {
-          min-width: 19px;
-          height: 19px;
-          display: inline-grid;
-          place-items: center;
-          padding: 0 4px;
-          border-radius: 6px;
-          color: inherit;
-          background: rgba(126, 161, 137, 0.14);
-          font-size: 10px;
-          font-weight: 700;
-        }
-
-        .resource-grid {
-          display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(min(100%, 265px), 1fr));
-          align-items: stretch;
-          gap: 13px;
-        }
-        .resource-card {
-          position: relative;
-          min-width: 0;
-          min-height: 205px;
-          display: flex;
-          flex-direction: column;
-          align-items: stretch;
-          padding: 17px;
-          border: 1px solid var(--border);
-          border-radius: 18px;
-          color: var(--text);
-          background: var(--surface);
-          transition: transform 170ms ease, border-color 170ms ease, background 170ms ease;
-        }
-        .resource-card:hover {
-          transform: translateY(-2px);
-          border-color: var(--border-strong);
-          background: var(--surface-raised);
-        }
-        .folder-card {
-          border-style: dashed;
-          border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
-          background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface));
-        }
-        .folder-card:hover {
-          border-color: var(--accent);
-          background: color-mix(in srgb, var(--accent-soft) 72%, var(--surface));
-        }
-        .resource-card-top {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
-          margin-bottom: 13px;
-        }
-        .resource-icon {
-          width: 42px;
-          height: 42px;
-          display: grid;
-          place-items: center;
-          flex: 0 0 auto;
-          border: 1px solid var(--border);
-          border-radius: 13px 13px 13px 4px;
-          color: var(--accent);
-          background: var(--accent-soft);
-          font-size: 19px;
-        }
-        .resource-icon.file-type { border-radius: 12px; }
-        .resource-icon.video-type { color: #d56559; background: rgba(213, 101, 89, 0.12); }
-        .resource-kind {
-          display: inline-flex;
-          align-items: center;
-          min-height: 24px;
-          padding: 3px 8px;
-          border: 1px solid var(--border);
-          border-radius: 7px;
-          color: var(--muted);
-          background: var(--surface-soft);
-          font-size: 10px;
-          font-weight: 600;
-        }
-        .resource-title-button {
-          display: block;
-          width: 100%;
-          min-height: 46px;
-          margin: 0 0 4px;
-          padding: 0;
-          overflow: hidden;
-          border: 0;
-          color: var(--text);
-          background: transparent;
-          font-size: 15px;
-          font-weight: 700;
-          line-height: 1.55;
-          text-align: right;
-          text-overflow: ellipsis;
-          cursor: pointer;
-        }
-        .resource-title-button:hover { color: var(--accent); }
-        .resource-description {
-          display: block;
-          min-height: 22px;
-          color: var(--muted);
-          font-size: 11px;
-          line-height: 1.65;
-        }
-        .resource-footer {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 8px;
-          margin-top: auto;
-          padding-top: 14px;
-        }
-        .resource-footer .btn { min-height: 35px; padding: 6px 10px; font-size: 10.5px; }
-        .resource-actions {
-          display: flex;
-          flex-wrap: wrap;
-          align-items: center;
-          gap: 6px;
-          margin-top: auto;
-          padding-top: 13px;
-        }
-        .resource-actions .btn { min-height: 36px; padding: 6px 10px; font-size: 10.5px; }
-        .resource-actions .btn-primary { margin-inline-start: auto; }
-        .resource-meta {
-          display: flex;
-          align-items: center;
-          flex-wrap: wrap;
-          gap: 6px;
-          margin-top: 5px;
-          color: var(--muted);
-          font-size: 10.5px;
-          line-height: 1.55;
-        }
-        .offline-chip {
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-          padding: 4px 8px;
-          border-radius: 7px;
-          color: var(--ok);
-          background: var(--ok-soft);
-          font-size: 10px;
-          font-weight: 600;
-          white-space: nowrap;
-        }
-        .folder-open-cue {
-          display: inline-flex;
-          align-items: center;
-          gap: 5px;
-          color: var(--accent);
-          font-size: 10px;
-          font-weight: 600;
-        }
-        .file-main-open {
-          display: flex;
-          flex: 1 1 auto;
-          align-items: center;
-          gap: 11px;
-          min-width: 0;
-          padding: 0;
-          border: 0;
-          color: inherit;
-          background: transparent;
-          text-align: right;
-          cursor: pointer;
-        }
-        .file-main-open .resource-title-button { margin: 0; }
-        .resource-file-copy { min-width: 0; flex: 1; }
-        .resource-top-line { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
-
-        .state-panel {
-          min-height: 184px;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          gap: 9px;
-          padding: 26px;
-          border: 1px dashed var(--border-strong);
-          border-radius: 18px;
-          color: var(--muted);
-          background: color-mix(in srgb, var(--surface) 72%, transparent);
-          text-align: center;
-        }
-        .state-icon {
-          display: grid;
-          place-items: center;
-          width: 48px;
-          height: 48px;
-          margin-bottom: 3px;
-          border-radius: 15px 15px 15px 5px;
-          color: var(--accent);
-          background: var(--accent-soft);
-          font-size: 23px;
-        }
-        .state-panel strong {
-          color: var(--text);
-          font-size: 14px;
-          font-weight: 700;
-        }
-        .state-panel p {
-          max-width: 440px;
-          color: var(--muted);
-          font-size: 11px;
-          line-height: 1.75;
-        }
-        .spin-icon {
-          display: inline-block;
-          animation: spin 900ms linear infinite;
-        }
-        @keyframes spin { to { transform: rotate(360deg); } }
-
-        .lock-card {
-          position: relative;
-          max-width: 830px;
-          margin: 0 auto 24px;
-          padding: 27px;
-          overflow: hidden;
-          border: 1px solid var(--border);
-          border-inline-start: 4px solid var(--gold);
-          border-radius: 20px 20px 6px 20px;
-          background: var(--surface);
-          box-shadow: var(--shadow);
-        }
-        .lock-card::after {
-          position: absolute;
-          left: -25px;
-          bottom: -65px;
-          width: 165px;
-          height: 165px;
-          content: '';
-          border: 1px solid var(--border);
-          border-radius: 50%;
-          pointer-events: none;
-        }
-        .lock-badge {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          margin-bottom: 12px;
-          padding: 6px 10px;
-          border-radius: 8px;
-          color: var(--danger);
-          background: var(--danger-soft);
-          font-size: 11px;
-          font-weight: 700;
-        }
-        .lock-card h2 {
-          max-width: 660px;
-          margin: 0 0 8px;
-          color: var(--text);
-          font-size: 22px;
-          line-height: 1.5;
-          font-weight: 700;
-        }
-        .lock-desc {
-          max-width: 680px;
-          margin: 0 0 18px;
-          color: var(--muted);
-          font-size: 12.5px;
-          line-height: 1.85;
-        }
-        .code-form {
-          position: relative;
-          z-index: 1;
-          display: flex;
-          flex-wrap: wrap;
-          gap: 9px;
-        }
-        .text-input,
-        .select {
-          min-height: 45px;
-          padding: 10px 13px;
-          border: 1px solid var(--border);
-          border-radius: 12px;
-          color: var(--text);
-          background: var(--input);
-          font-size: 12px;
-        }
-        .text-input { min-width: 0; }
-        .text-input:focus,
-        .select:focus {
-          border-color: var(--accent);
-          outline: 0;
-          box-shadow: 0 0 0 3px var(--accent-soft);
-        }
-        .text-input::placeholder { color: var(--muted); opacity: 0.78; }
-        .code-input {
-          flex: 1 1 280px;
-          text-transform: uppercase;
-          font-weight: 700;
-          letter-spacing: 0.8px;
-        }
-        .code-error {
-          position: relative;
-          z-index: 1;
-          margin-top: 10px;
-          padding: 10px 12px;
-          border-radius: 10px;
-          color: var(--danger);
-          background: var(--danger-soft);
-          font-size: 12px;
-          font-weight: 600;
-        }
-
-        .download-tools {
-          margin-bottom: 19px;
-          padding: 16px;
-          border: 1px solid var(--border);
-          border-radius: 17px;
-          background: var(--surface);
-        }
-        .download-tools-row {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 14px;
-        }
-        .download-tools-copy strong {
-          display: block;
-          color: var(--text);
-          font-size: 13px;
-          font-weight: 700;
-        }
-        .download-tools-copy span {
-          display: block;
-          margin-top: 3px;
-          color: var(--muted);
-          font-size: 11px;
-          line-height: 1.65;
-        }
-        .download-tools-actions {
-          display: flex;
-          align-items: center;
-          justify-content: flex-end;
-          flex-wrap: wrap;
-          gap: 8px;
-        }
-        .new-folder-row {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          margin-top: 13px;
-          padding-top: 13px;
-          border-top: 1px solid var(--border);
-        }
-        .new-folder-row .text-input { flex: 1; }
-        .move-row {
-          display: flex;
-          align-items: center;
-          justify-content: flex-start;
-          flex-wrap: wrap;
-          gap: 8px;
-          margin-top: 12px;
-          padding-top: 11px;
-          border-top: 1px solid var(--border);
-          color: var(--muted);
-          font-size: 10.5px;
-        }
-        .move-row .select { min-height: 35px; padding: 5px 9px; font-size: 10.5px; }
-        .download-crumbs {
-          margin: 0 0 12px;
-          padding: 0 4px;
-        }
-        .download-intro-note {
-          display: flex;
-          align-items: flex-start;
-          gap: 9px;
-          margin-bottom: 17px;
-          padding: 12px 14px;
-          border-inline-start: 3px solid var(--gold);
-          border-radius: 7px 12px 12px 7px;
-          color: var(--muted);
-          background: var(--gold-soft);
-          font-size: 11px;
-          line-height: 1.7;
-        }
-
-        .ai-heading-count {
-          display: inline-flex;
-          align-items: center;
-          gap: 7px;
-          padding: 8px 11px;
-          border: 1px solid var(--border);
-          border-radius: 11px;
-          color: var(--accent);
-          background: var(--accent-soft);
-          font-size: 11px;
-          font-weight: 700;
-          white-space: nowrap;
-        }
-        .ai-layout {
-          display: grid;
-          grid-template-columns: minmax(285px, 0.78fr) minmax(0, 1.35fr);
-          align-items: start;
-          gap: 17px;
-        }
-        .ai-panel,
-        .ai-workspace {
-          min-width: 0;
-          border: 1px solid var(--border);
-          border-radius: 19px;
-          background: var(--surface);
-        }
-        .ai-panel {
-          position: sticky;
-          top: 96px;
-          overflow: hidden;
-        }
-        .ai-panel-head {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
-          padding: 18px 17px 14px;
-        }
-        .ai-panel-head span {
-          display: block;
-          color: var(--muted);
-          font-size: 10.5px;
-          font-weight: 600;
-        }
-        .ai-panel-head h3 {
-          margin: 3px 0 0;
-          color: var(--text);
-          font-size: 16px;
-          font-weight: 700;
-        }
-        .ai-panel-counter {
-          display: grid;
-          place-items: center;
-          min-width: 32px;
-          height: 32px;
-          padding: 0 7px;
-          border-radius: 10px;
-          color: var(--accent);
-          background: var(--accent-soft);
-          font-size: 12px;
-          font-weight: 700;
-        }
-        .ai-source-tabs {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 4px;
-          margin: 0 15px 12px;
-          padding: 4px;
-          border: 1px solid var(--border);
-          border-radius: 12px;
-          background: var(--surface-soft);
-        }
-        .ai-source-tab {
-          min-height: 38px;
-          padding: 6px 8px;
-          border: 0;
-          border-radius: 9px;
-          color: var(--muted);
-          background: transparent;
-          font-size: 10.5px;
-          font-weight: 600;
-          cursor: pointer;
-          transition: color 160ms ease, background 160ms ease;
-        }
-        .ai-source-tab.active {
-          color: var(--accent-deep);
-          background: var(--surface);
-          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-        }
-        .ai-panel-search {
-          margin: 0 15px 11px;
-        }
-        .ai-panel-search .search-control { min-height: 41px; padding-inline: 10px; }
-        .ai-panel-search .search-input { height: 39px; font-size: 11px; }
-        .ai-candidate-list {
-          max-height: min(57vh, 560px);
-          min-height: 150px;
-          overflow: auto;
-          padding: 0 9px 10px;
-          overscroll-behavior: contain;
-        }
-        .ai-candidate {
-          width: 100%;
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          padding: 10px 9px;
-          border: 1px solid transparent;
-          border-radius: 12px;
-          color: var(--text);
-          background: transparent;
-          text-align: right;
-          cursor: pointer;
-          transition: border-color 150ms ease, background 150ms ease;
-        }
-        .ai-candidate + .ai-candidate { margin-top: 3px; }
-        .ai-candidate:hover,
-        .ai-candidate.active {
-          border-color: var(--border);
-          background: var(--surface-soft);
-        }
-        .ai-candidate.active { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
-        .ai-candidate-icon {
-          width: 36px;
-          height: 36px;
-          display: grid;
-          place-items: center;
-          flex: 0 0 auto;
-          border-radius: 11px;
-          background: var(--accent-soft);
-          font-size: 16px;
-        }
-        .ai-candidate-copy { min-width: 0; flex: 1; }
-        .ai-candidate-copy strong {
-          display: block;
-          overflow: hidden;
-          color: var(--text);
-          font-size: 11px;
-          font-weight: 600;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-        .ai-candidate-copy span {
-          display: block;
-          margin-top: 3px;
-          overflow: hidden;
-          color: var(--muted);
-          font-size: 9.5px;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-        .ai-candidate-action {
-          color: var(--accent);
-          font-size: 10px;
-          font-weight: 700;
-          white-space: nowrap;
-        }
-        .ai-panel-empty {
-          min-height: 170px;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          gap: 8px;
-          padding: 20px;
-          color: var(--muted);
-          text-align: center;
-        }
-        .ai-panel-empty strong { color: var(--text); font-size: 12px; font-weight: 700; }
-        .ai-panel-empty p { max-width: 260px; font-size: 10.5px; line-height: 1.7; }
-        .ai-workspace { padding: 17px; }
-        .ai-welcome {
-          min-height: 350px;
-          display: flex;
-          flex-direction: column;
-          align-items: flex-start;
-          justify-content: center;
-          padding: clamp(20px, 4vw, 42px);
-          border: 1px dashed var(--border-strong);
-          border-radius: 15px;
-          background: var(--surface-soft);
-        }
-        .ai-welcome-mark {
-          width: 58px;
-          height: 58px;
-          display: grid;
-          place-items: center;
-          margin-bottom: 18px;
-          border: 1px solid var(--border);
-          border-radius: 18px 18px 18px 5px;
-          color: var(--accent);
-          background: var(--surface);
-          font-size: 25px;
-        }
-        .ai-welcome small {
-          margin-bottom: 6px;
-          color: var(--accent);
-          font-size: 11px;
-          font-weight: 700;
-        }
-        .ai-welcome h3 {
-          max-width: 420px;
-          margin: 0;
-          color: var(--text);
-          font-size: clamp(21px, 2.4vw, 28px);
-          line-height: 1.45;
-          font-weight: 700;
-        }
-        .ai-welcome p {
-          max-width: 510px;
-          margin: 10px 0 0;
-          color: var(--muted);
-          font-size: 12px;
-          line-height: 1.85;
-        }
-        .ai-welcome-steps {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 7px;
-          margin-top: 22px;
-        }
-        .ai-welcome-steps span {
-          padding: 6px 9px;
-          border: 1px solid var(--border);
-          border-radius: 8px;
-          color: var(--muted);
-          background: var(--surface);
-          font-size: 10px;
-        }
-        .ai-selected-card {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 14px;
-          padding: 14px;
-          border: 1px solid var(--border);
-          border-radius: 14px;
-          background: var(--surface-soft);
-        }
-        .ai-selected-copy { min-width: 0; display: flex; align-items: center; gap: 11px; }
-        .ai-selected-copy .resource-icon { width: 39px; height: 39px; }
-        .ai-selected-copy div { min-width: 0; }
-        .ai-selected-copy span {
-          display: block;
-          margin-bottom: 2px;
-          color: var(--muted);
-          font-size: 10px;
-        }
-        .ai-selected-copy strong {
-          display: block;
-          max-width: 430px;
-          overflow: hidden;
-          color: var(--text);
-          font-size: 13px;
-          font-weight: 700;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-        .ai-selected-copy small {
-          display: block;
-          margin-top: 3px;
-          overflow: hidden;
-          color: var(--muted);
-          font-size: 10px;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-        .ai-read-status {
-          display: flex;
-          align-items: flex-start;
-          gap: 9px;
-          margin: 12px 2px 16px;
-          color: var(--muted);
-          font-size: 11px;
-          line-height: 1.7;
-        }
-        .ai-read-status.success { color: var(--ok); }
-        .ai-read-status.warn { color: var(--gold); }
-        .ai-block {
-          margin-top: 13px;
-          padding: 15px;
-          border: 1px solid var(--border);
-          border-radius: 15px;
-          background: var(--surface);
-        }
-        .ai-block-head {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
-          margin-bottom: 12px;
-        }
-        .ai-block-head strong { color: var(--text); font-size: 12px; font-weight: 700; }
-        .ai-block-head span { color: var(--muted); font-size: 10px; }
-        .ai-actions-grid {
-          display: grid;
-          grid-template-columns: repeat(4, minmax(0, 1fr));
-          gap: 8px;
-        }
-        .ai-action-btn {
-          min-width: 0;
-          min-height: 82px;
-          display: flex;
-          flex-direction: column;
-          align-items: flex-start;
-          justify-content: space-between;
-          gap: 10px;
-          padding: 12px;
-          border: 1px solid var(--border);
-          border-radius: 13px;
-          color: var(--text);
-          background: var(--surface-soft);
-          text-align: right;
-          cursor: pointer;
-          transition: transform 150ms ease, border-color 150ms ease, background 150ms ease;
-        }
-        .ai-action-btn:hover:not(:disabled) {
-          transform: translateY(-2px);
-          border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-          background: var(--accent-soft);
-        }
-        .ai-action-btn.active {
-          border-color: var(--accent);
-          background: var(--accent-soft);
-        }
-        .ai-action-btn span:first-child { font-size: 20px; }
-        .ai-action-btn span:last-child { font-size: 10.5px; font-weight: 700; }
-        .ai-action-btn:disabled { opacity: 0.48; cursor: not-allowed; }
-        .ai-question-textarea,
-        .ai-textarea {
-          width: 100%;
-          min-height: 120px;
-          resize: vertical;
-          padding: 12px 13px;
-          border: 1px solid var(--border);
-          border-radius: 12px;
-          color: var(--text);
-          background: var(--input);
-          font-size: 12px;
-          line-height: 1.8;
-        }
-        .ai-question-textarea:focus,
-        .ai-textarea:focus {
-          border-color: var(--accent);
-          outline: 0;
-          box-shadow: 0 0 0 3px var(--accent-soft);
-        }
-        .ai-question-textarea:disabled,
-        .ai-textarea:disabled { opacity: 0.55; }
-        .ai-question-textarea::placeholder,
-        .ai-textarea::placeholder { color: var(--muted); opacity: 0.78; }
-        .ai-submit { width: 100%; margin-top: 9px; }
-        .daily-limit-badge {
-          padding: 5px 8px;
-          border-radius: 7px;
-          color: var(--accent);
-          background: var(--accent-soft);
-          font-size: 10px;
-          font-weight: 600;
-        }
-        .daily-limit-badge.limit { color: var(--danger); background: var(--danger-soft); }
-        .ext-ai-grid {
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 8px;
-        }
-        .ai-generating {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          margin-top: 13px;
-          padding: 15px;
-          border: 1px dashed var(--border-strong);
-          border-radius: 14px;
-          color: var(--accent);
-          background: var(--surface-soft);
-          font-size: 12px;
-          font-weight: 600;
-        }
-        .ai-result-card {
-          position: relative;
-          margin-top: 14px;
-          padding: 18px;
-          overflow: hidden;
-          border: 1px solid var(--border-strong);
-          border-radius: 16px;
-          background: var(--surface-soft);
-        }
-        .ai-result-head {
-          position: relative;
-          z-index: 1;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
-          margin-bottom: 14px;
-          padding-bottom: 12px;
-          border-bottom: 1px solid var(--border);
-        }
-        .ai-result-head strong { color: var(--text); font-size: 13px; font-weight: 700; }
-        .ai-result-badge {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          padding: 5px 8px;
-          border-radius: 8px;
-          color: var(--accent);
-          background: var(--accent-soft);
-          font-size: 10px;
-          font-weight: 600;
-        }
-        .md-body {
-          position: relative;
-          z-index: 1;
-          color: var(--text);
-          font-size: 13px;
-          line-height: 1.9;
-          overflow-wrap: anywhere;
-        }
-        .md-h1,
-        .md-h2,
-        .md-h3 {
-          margin: 20px 0 9px;
-          color: var(--text);
-          line-height: 1.55;
-          font-weight: 700;
-        }
-        .md-h1 { font-size: 20px; }
-        .md-h2 { font-size: 17px; }
-        .md-h3 { font-size: 14px; }
-        .md-p { margin: 0 0 12px; color: var(--text); }
-        .md-bold { color: var(--text); font-weight: 700; }
-        .md-italic { color: var(--muted); }
-        .md-inline-code {
-          padding: 2px 6px;
-          border: 1px solid var(--border);
-          border-radius: 6px;
-          color: var(--accent);
-          background: var(--surface);
-          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-          font-size: 0.92em;
-        }
-        .md-code-block {
-          margin: 12px 0;
-          padding: 14px;
-          overflow: auto;
-          border: 1px solid var(--border);
-          border-radius: 11px;
-          color: #e5eee7;
-          background: #13201b;
-          font: 12px/1.75 ui-monospace, SFMono-Regular, Menlo, monospace;
-          white-space: pre-wrap;
-        }
-        .md-ul,
-        .md-ol { margin: 10px 0 14px; padding-inline-start: 24px; }
-        .md-ul li,
-        .md-ol li { margin: 6px 0; padding-inline-start: 4px; }
-        .md-ul li::marker { color: var(--accent); }
-        .md-ol li::marker { color: var(--gold); font-weight: 700; }
-        .md-sub-li { margin-inline-start: 18px !important; color: var(--muted); }
-        .md-quote {
-          margin: 12px 0;
-          padding: 11px 14px;
-          border-inline-start: 3px solid var(--gold);
-          border-radius: 7px 12px 12px 7px;
-          color: var(--muted);
-          background: var(--gold-soft);
-        }
-        .md-cards-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 9px; margin: 12px 0; }
-        .md-item-card { padding: 12px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }
-        .md-item-card-title { margin-bottom: 7px; color: var(--accent); font-weight: 700; }
-        .md-hr { height: 1px; margin: 18px 0; border: 0; background: var(--border); }
-
-        .bottom-nav {
-          position: fixed;
-          z-index: 80;
-          right: 50%;
-          bottom: max(18px, env(safe-area-inset-bottom));
-          width: min(650px, calc(100% - 40px));
-          display: grid;
-          grid-template-columns: repeat(5, minmax(0, 1fr));
-          gap: 4px;
-          padding: 7px;
-          transform: translateX(50%);
-          border: 1px solid var(--border-strong);
-          border-radius: 22px;
-          background: var(--nav-bg);
-          box-shadow: 0 18px 46px rgba(0, 0, 0, 0.24);
-          backdrop-filter: blur(20px);
-          -webkit-backdrop-filter: blur(20px);
-        }
-        .nav-btn {
-          position: relative;
-          min-width: 0;
-          min-height: 58px;
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          gap: 3px;
-          padding: 5px 4px;
-          border: 1px solid transparent;
-          border-radius: 15px;
-          color: var(--muted);
-          background: transparent;
-          cursor: pointer;
-          transition: color 150ms ease, background 150ms ease, transform 150ms ease;
-        }
-        .nav-btn:hover { color: var(--text); background: var(--surface-soft); }
-        .nav-btn.active {
-          color: #10251d;
-          background: var(--accent);
-          box-shadow: inset 0 -2px 0 rgba(12, 51, 38, 0.12);
-        }
-        .nav-icon { font-size: 17px; line-height: 1; }
-        .nav-label {
-          max-width: 100%;
-          overflow: hidden;
-          font-size: 10px;
-          font-weight: 600;
-          line-height: 1.35;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-        .nav-count {
-          position: absolute;
-          top: 2px;
-          left: 4px;
-          min-width: 17px;
-          height: 17px;
-          display: grid;
-          place-items: center;
-          padding: 0 4px;
-          border-radius: 6px;
-          color: var(--accent-deep);
-          background: var(--accent);
-          font-size: 9px;
-          font-weight: 700;
-        }
-        .nav-btn.active .nav-count { color: #10251d; background: rgba(255, 255, 255, 0.5); }
-
-        .copyright-footer {
-          margin-top: 34px;
-          padding: 14px 10px 4px;
-          border-top: 1px solid var(--border);
-          color: var(--muted);
-          font-size: 10.5px;
-          font-weight: 500;
-          text-align: center;
-        }
-        .copyright-footer strong { color: var(--text); font-weight: 600; }
 
         .sec-watermark {
           position: absolute;
-          z-index: 15;
           inset: 0;
+          z-index: 15;
+          pointer-events: none;
+          overflow: hidden;
           display: flex;
           flex-direction: column;
           justify-content: space-around;
-          overflow: hidden;
-          opacity: 0.12;
-          pointer-events: none;
+          opacity: 0.13;
         }
         .sec-watermark-row {
           display: flex;
           justify-content: space-around;
           gap: 24px;
           transform: rotate(-22deg);
-          color: #94a3b8;
+          white-space: nowrap;
           font-size: 13px;
           font-weight: 700;
-          white-space: nowrap;
+          color: #94a3b8;
+          letter-spacing: 1px;
         }
+
         .privacy-blackout {
           position: fixed;
-          z-index: 9999;
           inset: 0;
+          z-index: 9999;
+          background: #000000;
+          color: #ffffff;
           display: flex;
           flex-direction: column;
           align-items: center;
           justify-content: center;
-          gap: 14px;
-          padding: 24px;
-          color: #ffffff;
-          background: #000000;
           text-align: center;
+          padding: 24px;
+          gap: 14px;
         }
-        .toast-backdrop {
-          position: fixed;
-          z-index: 199;
-          inset: 0;
-          background: rgba(5, 12, 9, 0.1);
-          backdrop-filter: blur(1px);
-          -webkit-backdrop-filter: blur(1px);
+        .privacy-blackout h3 {
+          font-size: 20px;
+          font-weight: 700;
         }
-        .toast {
-          position: fixed;
-          z-index: 200;
-          top: max(88px, env(safe-area-inset-top));
-          right: 50%;
-          width: min(450px, calc(100% - 28px));
-          display: grid;
-          grid-template-columns: 40px minmax(0, 1fr) 30px;
-          align-items: center;
-          gap: 11px;
-          padding: 12px;
-          transform: translateX(50%);
-          border: 1px solid var(--border-strong);
-          border-radius: 15px;
-          color: var(--text);
-          background: var(--surface-raised);
-          box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
-          cursor: pointer;
-          animation: toastEnter 230ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+        .privacy-blackout p {
+          font-size: 14px;
+          color: #94a3b8;
+          max-width: 340px;
+          line-height: 1.8;
         }
-        .toast.success { border-inline-start: 3px solid var(--ok); }
-        .toast.warn { border-inline-start: 3px solid var(--gold); }
-        .toast.info { border-inline-start: 3px solid var(--accent); }
-        .toast.closing { animation: toastLeave 220ms ease forwards; }
-        .toast-icon {
-          width: 38px;
-          height: 38px;
+        .privacy-ico {
+          width: 84px;
+          height: 84px;
+          border-radius: 22px;
           display: grid;
           place-items: center;
-          border-radius: 11px;
-          background: var(--surface-soft);
-          font-size: 17px;
-        }
-        .toast-copy { min-width: 0; color: var(--text); font-size: 12px; font-weight: 600; line-height: 1.65; }
-        .toast-hint { margin-top: 2px; color: var(--muted); font-size: 9.5px; font-weight: 500; }
-        .toast-close {
-          width: 30px;
-          height: 30px;
-          display: grid;
-          place-items: center;
-          border: 0;
-          border-radius: 8px;
-          color: var(--muted);
-          background: transparent;
-          font-size: 18px;
-          cursor: pointer;
-        }
-        .toast-close:hover { color: var(--text); background: var(--surface-soft); }
-        @keyframes toastEnter {
-          from { opacity: 0; transform: translate(50%, -8px) scale(0.98); }
-          to { opacity: 1; transform: translate(50%, 0) scale(1); }
-        }
-        @keyframes toastLeave {
-          to { opacity: 0; transform: translate(50%, -7px) scale(0.98); }
+          background: rgba(138, 166, 255, 0.12);
+          color: #8aa6ff;
         }
 
-        .viewer {
-          position: fixed;
-          z-index: 150;
-          inset: 0;
-          display: flex;
-          flex-direction: column;
-          color: #edf4ee;
-          background: #101a17;
+        /* ---------- حركة ---------- */
+        @keyframes spin {
+          to {
+            transform: rotate(360deg);
+          }
         }
-        .viewer-bar {
-          min-height: 68px;
+        @keyframes viewIn {
+          from {
+            opacity: 0;
+          }
+          to {
+            opacity: 1;
+          }
+        }
+        @keyframes fieldIn {
+          from {
+            opacity: 0;
+            transform: translateY(5px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+        @keyframes leaderDraw {
+          from {
+            clip-path: inset(0 0 0 100%);
+          }
+          to {
+            clip-path: inset(0 0 0 0);
+          }
+        }
+        @keyframes toastIn {
+          from {
+            opacity: 0;
+            transform: translateY(-18px) scale(0.98);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+          }
+        }
+        @keyframes toastOut {
+          from {
+            opacity: 1;
+            transform: translateY(0);
+          }
+          to {
+            opacity: 0;
+            transform: translateY(-14px);
+          }
+        }
+        @keyframes toastBar {
+          from {
+            transform: scaleX(1);
+          }
+          to {
+            transform: scaleX(0);
+          }
+        }
+        @keyframes shimmer {
+          to {
+            background-position: -200% 0;
+          }
+        }
+        @keyframes pulse {
+          0%,
+          100% {
+            opacity: 1;
+            transform: scale(1);
+          }
+          50% {
+            opacity: 0.55;
+            transform: scale(0.9);
+          }
+        }
+        .spin-icon {
+          display: inline-block;
+          animation: spin 0.9s linear infinite;
+        }
+        .pulse {
+          animation: pulse 1.4s ease-in-out infinite;
+        }
+        .view {
+          animation: viewIn 0.22s ease both;
+        }
+        .view-gap {
+          margin-top: 22px;
+        }
+
+        /* ---------- الأزرار ---------- */
+        .btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 7px;
+          height: 40px;
+          padding: 0 15px;
+          border-radius: 9px;
+          border: 1px solid var(--line-strong);
+          background: var(--sheet);
+          color: var(--ink);
+          font-size: 13.5px;
+          font-weight: 600;
+          line-height: 1;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+        }
+        .btn:hover:not(:disabled) {
+          background: var(--sheet-2);
+        }
+        .btn:active:not(:disabled) {
+          transform: translateY(1px);
+        }
+        .btn:disabled {
+          opacity: 0.55;
+          cursor: not-allowed;
+        }
+        .btn.primary {
+          background: var(--blue);
+          border-color: var(--blue);
+          color: var(--on-blue);
+        }
+        .btn.primary:hover:not(:disabled) {
+          background: var(--blue-ink);
+          border-color: var(--blue-ink);
+        }
+        .btn.soft {
+          background: var(--blue-soft);
+          border-color: transparent;
+          color: var(--blue-ink);
+        }
+        .btn.soft:hover:not(:disabled) {
+          background: var(--sheet-2);
+        }
+        .btn.ok {
+          background: var(--green-soft);
+          border-color: transparent;
+          color: var(--green);
+        }
+        .btn.danger {
+          background: var(--red-soft);
+          border-color: transparent;
+          color: var(--red);
+        }
+        .btn.sm {
+          height: 34px;
+          padding: 0 12px;
+          font-size: 12.5px;
+          border-radius: 8px;
+        }
+        .btn.lg {
+          height: 48px;
+          padding: 0 20px;
+          font-size: 14.5px;
+          border-radius: 10px;
+        }
+        .btn.icon {
+          width: 34px;
+          padding: 0;
+        }
+        .btn.block {
+          width: 100%;
+        }
+
+        .icon-btn {
+          width: 40px;
+          height: 40px;
+          border-radius: 10px;
+          border: 1px solid var(--line);
+          background: var(--sheet);
+          color: var(--ink);
+          display: grid;
+          place-items: center;
+          cursor: pointer;
+          transition: background 0.15s ease, transform 0.1s ease;
+        }
+        .icon-btn:hover {
+          background: var(--sheet-2);
+        }
+        .icon-btn:active {
+          transform: scale(0.94);
+        }
+
+        /* ---------- حالة (شارة) ---------- */
+        .status-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 2px 10px;
+          border-radius: 999px;
+          font-size: 11.5px;
+          font-weight: 600;
+          line-height: 1.7;
+          white-space: nowrap;
+        }
+        .status-chip::before {
+          content: '';
+          width: 6px;
+          height: 6px;
+          border-radius: 50%;
+          background: currentColor;
+        }
+        .status-chip.is-ok {
+          color: var(--green);
+          background: var(--green-soft);
+        }
+        .status-chip.is-warn {
+          color: var(--amber);
+          background: var(--amber-soft);
+        }
+        .status-chip.is-danger {
+          color: var(--red);
+          background: var(--red-soft);
+        }
+        .status-chip.is-info {
+          color: var(--blue-ink);
+          background: var(--blue-soft);
+        }
+
+        /* ---------- الشريط العلوي ---------- */
+        .topbar {
+          position: sticky;
+          top: 0;
+          z-index: 30;
+          background: var(--paper-glass);
+          -webkit-backdrop-filter: blur(14px);
+          backdrop-filter: blur(14px);
+          border-bottom: 1px solid var(--line);
+        }
+        .topbar-row {
+          max-width: 1120px;
+          margin: 0 auto;
+          padding: 10px 16px;
           display: flex;
           align-items: center;
           justify-content: space-between;
           gap: 12px;
-          padding: 10px 16px;
-          border-bottom: 1px solid rgba(238, 247, 239, 0.12);
-          background: #182722;
         }
-        .viewer-actions { display: flex; align-items: center; justify-content: flex-start; gap: 7px; flex: 0 0 auto; }
-        .close-btn {
-          min-height: 40px;
-          padding: 8px 13px;
-          border: 1px solid rgba(241, 151, 134, 0.35);
-          border-radius: 11px;
-          color: #ffd6cf;
-          background: rgba(175, 69, 55, 0.22);
-          font-size: 11px;
+        .brand {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          cursor: pointer;
+          min-width: 0;
+        }
+        .logo {
+          position: relative;
+          width: 42px;
+          height: 42px;
+          border-radius: 10px;
+          background: var(--blue);
+          color: var(--on-blue);
+          display: grid;
+          place-items: center;
+          font-size: 25px;
           font-weight: 700;
+          line-height: 1;
+          flex: none;
+          padding-bottom: 3px;
+        }
+        .logo::before {
+          content: '';
+          position: absolute;
+          top: 7px;
+          bottom: 7px;
+          inset-inline-start: 5px;
+          width: 3px;
+          background: radial-gradient(circle, currentColor 1.2px, transparent 1.6px) 0 0 / 3px 8px repeat-y;
+          opacity: 0.55;
+        }
+        .brand-text {
+          min-width: 0;
+        }
+        .brand-line {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+        .brand h1 {
+          font-size: 22px;
+          font-weight: 700;
+          line-height: 1.25;
+        }
+        .brand p {
+          font-size: 12px;
+          color: var(--ink-2);
+          font-weight: 500;
+          line-height: 1.4;
+        }
+        .topbar-actions {
+          display: flex;
+          gap: 8px;
+          flex: none;
+        }
+
+        /* ---------- الهيكل العام ---------- */
+        .shell {
+          position: relative;
+          z-index: 1;
+          max-width: 1120px;
+          margin: 0 auto;
+          padding: 18px 16px 0;
+        }
+        @media (min-width: 720px) {
+          .shell {
+            padding: 26px 28px 0;
+          }
+          .topbar-row {
+            padding: 12px 28px;
+          }
+        }
+
+        /* ---------- غلاف الدفتر (لوحة النظرة السريعة) ---------- */
+        .cover {
+          position: relative;
+          display: grid;
+          gap: 22px;
+          padding: 24px 22px 26px;
+          padding-inline-start: 42px;
+          background: var(--cover);
+          color: #ffffff;
+          border-radius: 16px;
+          overflow: hidden;
+          box-shadow: var(--shadow);
+        }
+        .cover::before {
+          content: '';
+          position: absolute;
+          inset-block: 9px;
+          inset-inline-end: 9px;
+          inset-inline-start: 30px;
+          border: 1.5px dashed rgba(255, 255, 255, 0.3);
+          border-radius: 9px;
+          pointer-events: none;
+        }
+        .cover-spine {
+          position: absolute;
+          inset-block: 0;
+          inset-inline-start: 0;
+          width: 20px;
+          background-color: var(--cover-2);
+          background-image: radial-gradient(circle, rgba(255, 255, 255, 0.5) 2.3px, transparent 2.8px);
+          background-size: 20px 28px;
+          background-position: center 9px;
+        }
+        .cover-copy {
+          position: relative;
+          z-index: 1;
+          align-self: center;
+        }
+        .cover-title {
+          font-size: clamp(24px, 4.6vw, 34px);
+          font-weight: 700;
+          line-height: 1.3;
+        }
+        .cover-sub {
+          margin-top: 8px;
+          font-size: 14.5px;
+          line-height: 1.8;
+          max-width: 40ch;
+          color: rgba(255, 255, 255, 0.86);
+        }
+        @media (min-width: 820px) {
+          .cover:not(.compact) {
+            grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.9fr);
+            align-items: center;
+            padding-block: 30px;
+            padding-inline-end: 34px;
+          }
+        }
+
+        /* ملصق الغلاف: خانات بخط منقّط مثل كراسات المدرسة */
+        .label {
+          position: relative;
+          z-index: 1;
+          background: #fbfcff;
+          color: #141a3c;
+          border-radius: 6px;
+          padding: 20px 18px 10px;
+          transform: rotate(-1deg);
+          box-shadow: 0 10px 20px -12px rgba(0, 0, 0, 0.6);
+        }
+        .label::before {
+          content: '';
+          position: absolute;
+          top: -9px;
+          left: 50%;
+          width: 64px;
+          height: 18px;
+          margin-left: -32px;
+          background: rgba(255, 226, 102, 0.88);
+          transform: rotate(-3deg);
+        }
+        .field {
+          display: flex;
+          align-items: baseline;
+          gap: 8px;
+          width: 100%;
+          padding: 7px 0;
+          border: 0;
+          background: transparent;
+          color: inherit;
+          font: inherit;
+          text-align: start;
+        }
+        .cover:not(.compact) .field {
+          animation: fieldIn 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+          animation-delay: calc(var(--i, 0) * 90ms + 120ms);
+        }
+        .field-k {
+          font-size: 13.5px;
+          font-weight: 500;
+          color: #4a5378;
           white-space: nowrap;
+        }
+        .field-leader {
+          flex: 1;
+          min-width: 14px;
+          border-bottom: 2px dotted rgba(20, 26, 60, 0.35);
+          transform: translateY(-4px);
+        }
+        .cover:not(.compact) .field-leader {
+          animation: leaderDraw 0.7s ease both;
+          animation-delay: calc(var(--i, 0) * 90ms + 200ms);
+        }
+        .field-v {
+          font-size: 16px;
+          font-weight: 700;
+          font-variant-numeric: tabular-nums;
+          white-space: nowrap;
+          padding: 0 4px;
+        }
+        .field-v.v-expired,
+        .field-v.v-none {
+          color: #c0262e;
+        }
+        .field-v.v-offline {
+          color: #a85f00;
+        }
+        .field.is-link {
           cursor: pointer;
         }
-        .viewer-title { min-width: 0; flex: 1; text-align: center; }
-        .viewer-title .n {
-          overflow: hidden;
-          color: #f3f6f0;
-          font-size: 13px;
+        .field.is-link:hover .field-v,
+        .field.is-link:focus-visible .field-v {
+          background: linear-gradient(transparent 38%, #ffe266 38%);
+        }
+
+        .cover.compact {
+          gap: 10px;
+          padding: 14px 16px;
+          padding-inline-start: 38px;
+        }
+        .cover.compact::before {
+          inset-block: 6px;
+        }
+        .cover.compact .cover-title {
+          font-size: 18px;
+        }
+        .cover.compact .label {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 0 22px;
+          padding: 6px 14px;
+          transform: none;
+        }
+        .cover.compact .label::before {
+          display: none;
+        }
+        .cover.compact .field {
+          flex: 1 1 150px;
+          width: auto;
+          padding: 4px 0;
+        }
+        @media (min-width: 820px) {
+          .cover.compact {
+            grid-template-columns: auto minmax(0, 1fr);
+            align-items: center;
+            gap: 28px;
+          }
+        }
+
+        /* ---------- رأس الصفحة والمسار ---------- */
+        .page-head {
+          display: flex;
+          align-items: flex-end;
+          justify-content: space-between;
+          gap: 12px;
+          flex-wrap: wrap;
+          margin: 28px 0 10px;
+        }
+        .page-head-text {
+          min-width: 0;
+        }
+        .page-title {
+          font-size: clamp(22px, 4.2vw, 30px);
           font-weight: 700;
+          line-height: 1.35;
+          word-break: break-word;
+        }
+        .page-sub {
+          margin-top: 4px;
+          display: flex;
+          align-items: center;
+          gap: 7px;
+          font-size: 13.5px;
+          color: var(--ink-2);
+          line-height: 1.7;
+        }
+        .page-head-actions {
+          display: flex;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+        .crumbs {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 2px;
+          margin-bottom: 16px;
+          font-size: 13px;
+        }
+        .crumb-wrap {
+          display: inline-flex;
+          align-items: center;
+          gap: 2px;
+        }
+        .crumb-sep {
+          color: var(--ink-3);
+        }
+        .crumb {
+          border: 0;
+          background: transparent;
+          color: var(--ink-2);
+          padding: 3px 8px;
+          border-radius: 6px;
+          font-size: 13px;
+          font-weight: 500;
+          cursor: pointer;
+          max-width: 220px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          transition: background 0.15s ease;
+        }
+        .crumb:hover {
+          background: var(--sheet-2);
+          color: var(--ink);
+        }
+        .crumb.active {
+          color: var(--ink);
+          font-weight: 600;
+          background: linear-gradient(transparent 62%, var(--mark) 62%);
+          cursor: default;
+        }
+
+        /* ---------- شريط البحث والتصفية ---------- */
+        .toolbar {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          flex-wrap: wrap;
+          margin: 0 0 20px;
+        }
+        .toolbar--tight {
+          margin-top: 12px;
+          margin-bottom: 14px;
+        }
+        .search {
+          position: relative;
+          flex: 1 1 260px;
+          min-width: 0;
+        }
+        .search input {
+          width: 100%;
+          height: 46px;
+          padding-inline: 42px 40px;
+          border-radius: 10px;
+          border: 1px solid var(--line-strong);
+          background: var(--sheet);
+          color: var(--ink);
+          font-size: 14.5px;
+          outline: none;
+          transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .search input::placeholder {
+          color: var(--ink-3);
+        }
+        .search input:focus {
+          border-color: var(--blue);
+          box-shadow: 0 0 0 3px var(--blue-soft);
+        }
+        .search-ico {
+          position: absolute;
+          top: 50%;
+          inset-inline-start: 14px;
+          transform: translateY(-50%);
+          color: var(--ink-3);
+          pointer-events: none;
+        }
+        .search-clear {
+          position: absolute;
+          top: 50%;
+          inset-inline-end: 6px;
+          transform: translateY(-50%);
+          width: 32px;
+          height: 32px;
+          border: 0;
+          border-radius: 8px;
+          background: transparent;
+          color: var(--ink-2);
+          display: grid;
+          place-items: center;
+          cursor: pointer;
+        }
+        .search-clear:hover {
+          background: var(--sheet-2);
+        }
+        .segmented {
+          display: inline-flex;
+          padding: 3px;
+          gap: 2px;
+          background: var(--sheet-2);
+          border: 1px solid var(--line);
+          border-radius: 10px;
+          max-width: 100%;
+          overflow-x: auto;
+        }
+        .segmented--full {
+          display: flex;
+          width: 100%;
+        }
+        .segmented--full .seg {
+          flex: 1;
+          justify-content: center;
+        }
+        .seg {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          height: 38px;
+          padding: 0 14px;
+          border: 0;
+          border-radius: 7px;
+          background: transparent;
+          color: var(--ink-2);
+          font-size: 13px;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: background 0.15s ease, color 0.15s ease;
+        }
+        .seg:hover {
+          color: var(--ink);
+        }
+        .seg.active {
+          background: var(--sheet);
+          color: var(--ink);
+          box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(20, 26, 60, 0.12);
+        }
+        .seg-n {
+          font-size: 12px;
+          font-weight: 600;
+          font-variant-numeric: tabular-nums;
+          color: var(--ink-3);
+        }
+        .seg.active .seg-n {
+          color: var(--blue-ink);
+        }
+
+        /* ---------- المجلدات: فواصل الدفتر ---------- */
+        .folders {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+          gap: 24px 14px;
+          margin: 14px 0 22px;
+        }
+        .folder {
+          --tone: var(--t0);
+          position: relative;
+          display: flex;
+          flex-direction: column;
+          background: var(--sheet);
+          border: 1px solid var(--line);
+          border-top: 3px solid var(--tone);
+          border-radius: 4px 12px 12px 12px;
+          box-shadow: var(--shadow);
+          transition: transform 0.18s ease, border-color 0.18s ease;
+        }
+        .folder::before {
+          content: '';
+          position: absolute;
+          top: -13px;
+          inset-inline-start: 16px;
+          width: 68px;
+          height: 11px;
+          background: var(--tone);
+          border-radius: 6px 6px 0 0;
+        }
+        @media (hover: hover) {
+          .folder:hover {
+            transform: translateY(-3px);
+            border-color: var(--tone);
+          }
+        }
+        .folder-main {
+          display: flex;
+          align-items: flex-start;
+          gap: 12px;
+          width: 100%;
+          padding: 16px 16px 12px;
+          border: 0;
+          background: transparent;
+          text-align: start;
+          cursor: pointer;
+          border-radius: 10px 10px 0 0;
+        }
+        .folder-ico {
+          flex: none;
+          width: 44px;
+          height: 44px;
+          border-radius: 10px;
+          display: grid;
+          place-items: center;
+          color: var(--tone);
+          background: var(--sheet-2);
+        }
+        .folder-text {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          min-width: 0;
+        }
+        .folder-name {
+          font-size: 16px;
+          font-weight: 600;
+          line-height: 1.5;
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
+          word-break: break-word;
+        }
+        .folder-sub {
+          font-size: 12.5px;
+          color: var(--ink-2);
+        }
+        .folder-foot {
+          display: flex;
+          justify-content: flex-end;
+          gap: 8px;
+          padding: 10px 12px;
+          margin-top: auto;
+          border-top: 1px dashed var(--line-strong);
+        }
+
+        /* ---------- الملفات ---------- */
+        .files,
+        .pick-list {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+          gap: 10px;
+          margin-bottom: 18px;
+        }
+        .pick-list {
+          grid-template-columns: 1fr;
+          margin-top: 0;
+        }
+        @media (max-width: 420px) {
+          .files {
+            grid-template-columns: 1fr;
+          }
+        }
+        .file {
+          position: relative;
+          padding: 12px;
+          background: var(--sheet);
+          border: 1px solid var(--line);
+          border-radius: 10px;
+          transition: border-color 0.15s ease, transform 0.15s ease;
+        }
+        @media (hover: hover) {
+          .file:hover {
+            border-color: var(--blue);
+            transform: translateY(-1px);
+          }
+        }
+        .file.saved {
+          border-color: var(--green-line);
+        }
+        .file-row {
+          display: flex;
+          align-items: center;
+          gap: 10px 12px;
+          flex-wrap: wrap;
+        }
+        .file-main {
+          flex: 1 1 200px;
+          min-width: 0;
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          padding: 0;
+          border: 0;
+          background: transparent;
+          text-align: start;
+          cursor: pointer;
+        }
+        .ft {
+          --ft: var(--blue);
+          --ft-soft: var(--blue-soft);
+          flex: none;
+          width: 44px;
+          height: 52px;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 3px;
+          background: var(--ft-soft);
+          color: var(--ink);
+          clip-path: polygon(0 0, 68% 0, 100% 24%, 100% 100%, 0 100%);
+          border-radius: 4px 0 6px 6px;
+        }
+        .ft b {
+          font-size: 10px;
+          font-weight: 700;
+          letter-spacing: 0.4px;
+          line-height: 1;
+          direction: ltr;
+        }
+        .ft--video {
+          background: var(--red-soft);
+          color: var(--red);
+        }
+        .file-text {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          min-width: 0;
+        }
+        .file-name {
+          font-size: 14.5px;
+          font-weight: 600;
+          line-height: 1.55;
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
+          word-break: break-word;
+        }
+        .file-meta {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 2px 12px;
+          font-size: 12px;
+          color: var(--ink-2);
+        }
+        .file-meta--ok {
+          color: var(--green);
+          font-weight: 500;
+        }
+        .meta-lock {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+        }
+        .tag {
+          padding: 0 8px;
+          border-radius: 6px;
+          font-size: 11.5px;
+          font-weight: 600;
+        }
+        .file-actions {
+          display: flex;
+          gap: 6px;
+          flex: none;
+          margin-inline-start: auto;
+        }
+        .move-row {
+          display: flex;
+          align-items: center;
+          justify-content: flex-end;
+          gap: 8px;
+          margin-top: 10px;
+          padding-top: 9px;
+          border-top: 1px dashed var(--line-strong);
+          font-size: 12px;
+          color: var(--ink-2);
+        }
+        .select {
+          background: var(--sheet-2);
+          color: var(--ink);
+          border: 1px solid var(--line);
+          border-radius: 8px;
+          padding: 5px 10px;
+          font-size: 12px;
+          max-width: 60%;
+        }
+
+        /* ---------- حالات: فارغ وتحميل ---------- */
+        .empty,
+        .output-idle {
+          display: grid;
+          justify-items: center;
+          text-align: center;
+          gap: 8px;
+          padding: 44px 20px;
+          border: 1.5px dashed var(--line-strong);
+          border-radius: 14px;
+          color: var(--ink-2);
+        }
+        .empty-ico {
+          width: 56px;
+          height: 56px;
+          border-radius: 14px;
+          display: grid;
+          place-items: center;
+          background: var(--blue-soft);
+          color: var(--blue-ink);
+        }
+        .empty-title {
+          font-size: 17px;
+          font-weight: 600;
+          color: var(--ink);
+        }
+        .empty-desc {
+          font-size: 13.5px;
+          line-height: 1.9;
+          max-width: 48ch;
+        }
+        .loading {
+          display: grid;
+          gap: 18px;
+          margin-top: 8px;
+        }
+        .loading-msg {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          font-weight: 600;
+          color: var(--ink-2);
+        }
+        .skeletons {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+          gap: 14px;
+        }
+        .skeletons i,
+        .lines i {
+          display: block;
+          height: 96px;
+          border-radius: 12px;
+          background: linear-gradient(90deg, var(--sheet-2) 25%, var(--line) 50%, var(--sheet-2) 75%);
+          background-size: 200% 100%;
+          animation: shimmer 1.4s linear infinite;
+        }
+
+        /* ---------- مخزن التنزيلات ---------- */
+        .vault-bar {
+          display: flex;
+          gap: 10px;
+          flex-wrap: wrap;
+          padding: 14px;
+          margin-bottom: 18px;
+          border: 1.5px dashed var(--line-strong);
+          border-radius: 14px;
+          background: var(--sheet);
+        }
+        .vault-bar .btn.primary {
+          flex: 1 1 220px;
+        }
+        .vault-bar .btn:not(.primary) {
+          flex: 1 1 140px;
+        }
+        .inline-form {
+          display: flex;
+          gap: 8px;
+          margin: -6px 0 18px;
+        }
+        .text-input {
+          flex: 1;
+          min-width: 0;
+          height: 44px;
+          padding: 0 14px;
+          border-radius: 10px;
+          border: 1px solid var(--line-strong);
+          background: var(--sheet);
+          color: var(--ink);
+          font-size: 14px;
+          outline: none;
+        }
+        .text-input:focus {
+          border-color: var(--blue);
+          box-shadow: 0 0 0 3px var(--blue-soft);
+        }
+        .inline-form .btn {
+          height: 44px;
+        }
+
+        /* ---------- قسيمة تفعيل الاشتراك ---------- */
+        .coupon {
+          display: grid;
+          background: var(--sheet);
+          border: 1px solid var(--line-strong);
+          border-radius: 14px;
+          box-shadow: var(--shadow);
+          overflow: hidden;
+        }
+        .coupon-main {
+          padding: 22px 22px 20px;
+        }
+        .coupon-title {
+          margin-top: 12px;
+          font-size: clamp(19px, 3.6vw, 24px);
+          font-weight: 700;
+          line-height: 1.5;
+        }
+        .coupon-desc {
+          margin-top: 8px;
+          font-size: 14px;
+          line-height: 1.9;
+          color: var(--ink-2);
+          max-width: 56ch;
+        }
+        .plans {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 10px;
+          margin-top: 16px;
+        }
+        .plan {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          padding: 11px 14px;
+          border: 1px solid var(--line-strong);
+          border-radius: 10px;
+        }
+        .plan--best {
+          border-color: var(--blue);
+          background: var(--blue-soft);
+        }
+        .plan-name {
+          font-size: 12.5px;
+          color: var(--ink-2);
+          font-weight: 500;
+        }
+        .plan-price {
+          font-size: 18px;
+          font-weight: 700;
+          font-variant-numeric: tabular-nums;
+        }
+        .coupon-stub {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          padding: 20px 22px 22px;
+          border-top: 2px dashed var(--line-strong);
+          background: var(--sheet-2);
+        }
+        .stub-label {
+          font-size: 13.5px;
+          font-weight: 600;
+        }
+        .code-field {
+          position: relative;
+        }
+        .code-ico {
+          position: absolute;
+          top: 50%;
+          inset-inline-start: 14px;
+          transform: translateY(-50%);
+          color: var(--ink-3);
+          pointer-events: none;
+        }
+        .code-input {
+          width: 100%;
+          height: 50px;
+          padding-inline: 42px 14px;
+          border-radius: 10px;
+          border: 1px solid var(--line-strong);
+          background: var(--sheet);
+          color: var(--ink);
+          font-size: 15px;
+          font-weight: 600;
+          letter-spacing: 0.8px;
+          text-transform: uppercase;
+          text-align: left;
+          outline: none;
+        }
+        .code-input::placeholder {
+          text-transform: none;
+          letter-spacing: 0;
+          font-weight: 400;
+          color: var(--ink-3);
+          font-size: 13.5px;
+        }
+        .code-input:focus {
+          border-color: var(--blue);
+          box-shadow: 0 0 0 3px var(--blue-soft);
+        }
+        .form-error {
+          display: flex;
+          align-items: flex-start;
+          gap: 8px;
+          padding: 10px 12px;
+          border-radius: 10px;
+          background: var(--red-soft);
+          color: var(--red);
+          font-size: 13px;
+          font-weight: 600;
+          line-height: 1.7;
+        }
+        .form-error .icon {
+          margin-top: 3px;
+        }
+        @media (min-width: 820px) {
+          .coupon {
+            grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
+          }
+          .coupon-stub {
+            border-top: 0;
+            border-inline-start: 2px dashed var(--line-strong);
+            justify-content: center;
+          }
+        }
+
+        /* ---------- مساعد المذاكرة الذكي ---------- */
+        .ai-head {
+          display: flex;
+          align-items: center;
+          gap: 14px;
+          margin: 28px 0 16px;
+        }
+        .ai-head-ico {
+          width: 54px;
+          height: 54px;
+          border-radius: 14px;
+          display: grid;
+          place-items: center;
+          flex: none;
+          background: var(--blue);
+          color: var(--on-blue);
+        }
+        .ai-file {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          flex-wrap: wrap;
+          padding: 12px 14px;
+          margin-bottom: 16px;
+          background: var(--sheet);
+          border: 1px solid var(--line-strong);
+          border-radius: 12px;
+        }
+        .ai-file-ico {
+          width: 40px;
+          height: 40px;
+          border-radius: 10px;
+          display: grid;
+          place-items: center;
+          background: var(--blue-soft);
+          color: var(--blue-ink);
+          flex: none;
+        }
+        .ai-file-text {
+          flex: 1 1 200px;
+          min-width: 0;
+        }
+        .ai-file-name {
+          font-weight: 600;
+          font-size: 14.5px;
+          overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
         }
-        .viewer-title .s { color: #8fd2b0; font-size: 10px; font-weight: 500; }
-        .viewer-body { position: relative; flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+        .ai-file-status {
+          margin-top: 2px;
+          font-size: 12.5px;
+          font-weight: 500;
+        }
+        .st {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+        }
+        .st-ok {
+          color: var(--green);
+        }
+        .st-bad {
+          color: var(--red);
+        }
+        .st-wait {
+          color: var(--ink-2);
+        }
+
+        .ai-pick {
+          display: grid;
+          gap: 18px;
+          align-items: start;
+        }
+        .ai-intro {
+          order: -1;
+          padding: 16px;
+          border: 1px solid var(--line);
+          border-radius: 12px;
+          background: var(--sheet);
+        }
+        .ai-intro-lead {
+          font-size: 13.5px;
+          line-height: 1.9;
+          color: var(--ink-2);
+        }
+        .ai-intro-lead strong {
+          color: var(--ink);
+          font-weight: 600;
+        }
+        .ai-caps {
+          list-style: none;
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 10px;
+          margin-top: 14px;
+        }
+        .ai-caps li {
+          display: flex;
+          gap: 10px;
+          align-items: flex-start;
+        }
+        .cap-ico {
+          flex: none;
+          width: 36px;
+          height: 36px;
+          border-radius: 9px;
+          display: grid;
+          place-items: center;
+          background: color-mix(in srgb, var(--c) 22%, transparent);
+          color: var(--ink);
+        }
+        .cap-text {
+          display: flex;
+          flex-direction: column;
+          font-size: 12px;
+          color: var(--ink-2);
+          line-height: 1.6;
+        }
+        .cap-text b {
+          font-size: 13.5px;
+          color: var(--ink);
+          font-weight: 600;
+        }
+        @media (min-width: 900px) {
+          .ai-pick {
+            grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr);
+          }
+          .ai-intro {
+            order: 0;
+            position: sticky;
+            top: 88px;
+          }
+          .ai-caps {
+            grid-template-columns: 1fr;
+          }
+        }
+
+        .ai-work {
+          display: grid;
+          gap: 16px;
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-areas: 'actions' 'output' 'composer' 'external';
+          align-items: start;
+        }
+        @media (min-width: 980px) {
+          .ai-work {
+            grid-template-columns: minmax(340px, 430px) minmax(0, 1fr);
+            grid-template-areas: 'actions output' 'composer output' 'external output';
+          }
+        }
+        .ai-actions,
+        .ai-composer,
+        .ai-external {
+          padding: 16px;
+          background: var(--sheet);
+          border: 1px solid var(--line);
+          border-radius: 12px;
+        }
+        .panel-head {
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 8px;
+          flex-wrap: wrap;
+          margin-bottom: 12px;
+        }
+        .panel-head h3 {
+          font-size: 15.5px;
+          font-weight: 700;
+        }
+        .panel-hint {
+          font-size: 12px;
+          color: var(--ink-3);
+        }
+        .panel-note {
+          font-size: 12.5px;
+          color: var(--ink-2);
+          margin: -4px 0 12px;
+        }
+        .act-grid {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 10px;
+        }
+        .act {
+          --c: var(--blue);
+          display: flex;
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 4px;
+          padding: 12px;
+          border: 1px solid var(--line-strong);
+          border-radius: 10px;
+          background: var(--sheet);
+          text-align: start;
+          cursor: pointer;
+          transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
+        }
+        .act:hover:not(:disabled) {
+          border-color: var(--c);
+          background: color-mix(in srgb, var(--c) 9%, var(--sheet));
+        }
+        .act:active:not(:disabled) {
+          transform: translateY(1px);
+        }
+        .act:disabled {
+          opacity: 0.5;
+          cursor: not-allowed;
+        }
+        .act.active {
+          border-color: var(--c);
+          background: color-mix(in srgb, var(--c) 16%, var(--sheet));
+          box-shadow: inset 0 -3px 0 var(--c);
+        }
+        .act-ico {
+          width: 36px;
+          height: 36px;
+          border-radius: 9px;
+          display: grid;
+          place-items: center;
+          background: color-mix(in srgb, var(--c) 24%, transparent);
+          color: var(--ink);
+          margin-bottom: 4px;
+        }
+        .act-label {
+          font-size: 14.5px;
+          font-weight: 600;
+        }
+        .act-desc {
+          font-size: 12px;
+          color: var(--ink-2);
+          line-height: 1.6;
+        }
+        .composer {
+          border: 1px solid var(--line-strong);
+          border-radius: 10px;
+          background: var(--sheet);
+          transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .composer:focus-within {
+          border-color: var(--blue);
+          box-shadow: 0 0 0 3px var(--blue-soft);
+        }
+        .composer-input {
+          width: 100%;
+          min-height: 92px;
+          padding: 12px 14px;
+          border: 0;
+          background: transparent;
+          color: var(--ink);
+          font-size: 14px;
+          line-height: 1.8;
+          resize: vertical;
+          outline: none;
+          border-radius: 10px 10px 0 0;
+        }
+        .composer-input::placeholder {
+          color: var(--ink-3);
+        }
+        .composer-foot {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+          padding: 8px 10px 10px 12px;
+          border-top: 1px dashed var(--line-strong);
+        }
+        .quota {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          font-size: 12px;
+          color: var(--ink-2);
+          font-weight: 500;
+        }
+        .quota--empty {
+          color: var(--red);
+        }
+        .quota-dots {
+          display: inline-flex;
+          gap: 4px;
+        }
+        .quota-dots i {
+          width: 8px;
+          height: 8px;
+          border-radius: 50%;
+          background: var(--line-strong);
+          transition: background 0.2s ease;
+        }
+        .quota-dots i.on {
+          background: var(--blue);
+        }
+        .ext-grid {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 10px;
+        }
+        @media (max-width: 420px) {
+          .ext-grid {
+            grid-template-columns: 1fr;
+          }
+        }
+
+        /* ورقة النتيجة */
+        .sheet {
+          position: relative;
+          overflow: hidden;
+          padding: 18px 18px 24px;
+          padding-inline-start: 38px;
+          background: var(--sheet);
+          border: 1px solid var(--line-strong);
+          border-radius: 12px;
+          box-shadow: var(--shadow);
+        }
+        .sheet::before {
+          content: '';
+          position: absolute;
+          inset-block: 0;
+          inset-inline-start: 24px;
+          width: 1.5px;
+          background: var(--red);
+          opacity: 0.5;
+          pointer-events: none;
+        }
+        @media (min-width: 720px) {
+          .sheet {
+            padding: 22px 26px 28px;
+            padding-inline-start: 64px;
+          }
+          .sheet::before {
+            inset-inline-start: 44px;
+          }
+        }
+        .sheet-head {
+          position: relative;
+          z-index: 1;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+          margin-bottom: 14px;
+          padding-bottom: 12px;
+          border-bottom: 1px solid var(--line);
+        }
+        .sheet-title {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          flex-wrap: wrap;
+        }
+        .sheet-title h3 {
+          font-size: 17px;
+          font-weight: 700;
+        }
+        .sheet-title .meta-lock {
+          font-size: 12px;
+          color: var(--ink-2);
+        }
+        .sheet-body {
+          position: relative;
+          z-index: 1;
+        }
+        .sheet--wait {
+          display: grid;
+          gap: 16px;
+        }
+        .wait-msg {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          font-weight: 600;
+          color: var(--ink-2);
+        }
+        .lines {
+          display: grid;
+          gap: 10px;
+        }
+        .lines i {
+          height: 14px;
+          border-radius: 7px;
+        }
+        .lines i:nth-child(2) {
+          width: 86%;
+        }
+        .lines i:nth-child(3) {
+          width: 94%;
+        }
+        .lines i:nth-child(4) {
+          width: 62%;
+        }
+        .lines i:nth-child(5) {
+          width: 78%;
+        }
+
+        /* ---------- تنسيق رد الذكاء الاصطناعي ---------- */
+        .md-body {
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+          font-size: 15px;
+          line-height: 1.95;
+          color: var(--ink);
+          word-break: break-word;
+        }
+        .md-h1 {
+          font-size: 20px;
+          font-weight: 700;
+          margin-top: 6px;
+          padding-bottom: 6px;
+          border-bottom: 2px solid var(--ink);
+        }
+        .md-h2 {
+          align-self: flex-start;
+          font-size: 17px;
+          font-weight: 700;
+          margin-top: 8px;
+          padding: 0 6px;
+          background: linear-gradient(transparent 52%, var(--mark) 52%);
+        }
+        .md-h3 {
+          font-size: 15.5px;
+          font-weight: 700;
+          color: var(--blue-ink);
+          margin-top: 6px;
+        }
+        .md-p {
+          margin: 0;
+        }
+        .md-hr {
+          border: none;
+          border-top: 1px dashed var(--line-strong);
+          margin: 4px 0;
+        }
+        .md-bold {
+          font-weight: 700;
+          color: var(--ink);
+          unicode-bidi: isolate;
+        }
+        .md-italic {
+          font-style: italic;
+          color: var(--ink-2);
+          unicode-bidi: isolate;
+        }
+        .md-inline-code {
+          font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+          font-size: 12.5px;
+          background: var(--blue-soft);
+          color: var(--blue-ink);
+          padding: 2px 7px;
+          border-radius: 6px;
+          unicode-bidi: isolate;
+        }
+        .md-code-block {
+          background: #0a0f24;
+          color: #e2e8f0;
+          border: 1px solid rgba(255, 255, 255, 0.12);
+          border-radius: 10px;
+          padding: 13px 14px;
+          overflow-x: auto;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+          font-size: 12.5px;
+          line-height: 1.65;
+          text-align: left;
+        }
+        .md-ul,
+        .md-ol {
+          padding-inline-start: 22px;
+          display: flex;
+          flex-direction: column;
+          gap: 7px;
+        }
+        .md-ul li::marker {
+          color: var(--blue);
+        }
+        .md-ol li::marker {
+          color: var(--blue-ink);
+          font-weight: 700;
+        }
+        .md-sub-li {
+          margin-inline-start: 16px;
+          list-style-type: circle;
+          font-size: 14.5px;
+        }
+        .md-quote {
+          background: var(--blue-soft);
+          border-inline-start: 3px solid var(--blue);
+          border-radius: 4px 10px 10px 4px;
+          padding: 11px 14px;
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+          font-size: 14.5px;
+        }
+        .md-cards-list {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          margin: 4px 0;
+        }
+        .md-item-card {
+          background: var(--sheet-2);
+          border: 1px solid var(--line);
+          border-inline-start: 3px solid var(--blue);
+          border-radius: 4px 10px 10px 4px;
+          padding: 11px 14px;
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+        .md-item-card-title {
+          font-weight: 700;
+          font-size: 15px;
+          color: var(--ink);
+        }
+
+        /* ---------- ذيل الصفحة ---------- */
+        .colophon {
+          margin-top: 34px;
+          padding: 14px 16px;
+          border-top: 1px solid var(--line-strong);
+          text-align: center;
+          font-size: 12.5px;
+          font-weight: 500;
+          color: var(--ink-2);
+          line-height: 1.8;
+        }
+        .colophon strong {
+          color: var(--ink);
+          font-weight: 600;
+        }
+
+        /* ---------- شريط التنقل السفلي ---------- */
+        .dock {
+          position: fixed;
+          bottom: max(12px, env(safe-area-inset-bottom));
+          left: 50%;
+          transform: translateX(-50%);
+          width: min(540px, calc(100vw - 20px));
+          z-index: 40;
+        }
+        .dock-track {
+          position: relative;
+          display: grid;
+          grid-template-columns: repeat(5, minmax(0, 1fr));
+          padding: 5px;
+          background: var(--dock-bg);
+          -webkit-backdrop-filter: blur(16px);
+          backdrop-filter: blur(16px);
+          border: 1px solid var(--line-strong);
+          border-radius: 18px;
+          box-shadow: 0 16px 36px -12px rgba(10, 16, 48, 0.45);
+        }
+        .dock-ind {
+          position: absolute;
+          top: 5px;
+          bottom: 5px;
+          right: 5px;
+          width: calc((100% - 10px) / 5);
+          background: var(--blue);
+          border-radius: 13px;
+          transition: transform 0.3s cubic-bezier(0.3, 0.9, 0.3, 1);
+        }
+        .dock-btn {
+          position: relative;
+          z-index: 1;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 3px;
+          min-width: 0;
+          padding: 9px 2px 8px;
+          border: 0;
+          background: transparent;
+          color: var(--ink-2);
+          font-size: 11px;
+          font-weight: 600;
+          line-height: 1.2;
+          cursor: pointer;
+          transition: color 0.2s ease;
+        }
+        .dock-btn:hover:not(.active) {
+          color: var(--ink);
+        }
+        .dock-btn.active {
+          color: var(--on-blue);
+        }
+        .dock-icon {
+          position: relative;
+          display: grid;
+          place-items: center;
+        }
+        .dock-badge {
+          position: absolute;
+          top: -7px;
+          inset-inline-end: -12px;
+          min-width: 17px;
+          height: 17px;
+          padding: 0 4px;
+          border-radius: 9px;
+          background: var(--red);
+          color: #ffffff;
+          font-size: 10px;
+          font-weight: 700;
+          line-height: 17px;
+          text-align: center;
+        }
+        .dock-label {
+          max-width: 100%;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        @media (max-width: 360px) {
+          .dock-btn {
+            font-size: 10px;
+          }
+        }
+
+        /* ---------- الإشعارات (قصاصة ورق من أعلى الشاشة) ---------- */
+        .toast-backdrop {
+          position: fixed;
+          inset: 0;
+          z-index: 199;
+          background: transparent;
+        }
+        .toast {
+          --toast-c: var(--blue);
+          position: fixed;
+          top: max(12px, env(safe-area-inset-top));
+          left: 0;
+          right: 0;
+          margin: 0 auto;
+          width: min(460px, calc(100vw - 24px));
+          z-index: 200;
+          display: flex;
+          align-items: flex-start;
+          gap: 12px;
+          padding: 13px 18px 15px 14px;
+          background: var(--sheet);
+          color: var(--ink);
+          border: 1px solid var(--line-strong);
+          border-radius: 12px;
+          box-shadow: 0 20px 44px -14px rgba(10, 16, 48, 0.55);
+          cursor: pointer;
+          overflow: hidden;
+          animation: toastIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+        }
+        .toast::before {
+          content: '';
+          position: absolute;
+          inset-block: 0;
+          inset-inline-start: 0;
+          width: 5px;
+          background: var(--toast-c);
+        }
+        .toast--success {
+          --toast-c: var(--green);
+        }
+        .toast--warn {
+          --toast-c: var(--amber);
+        }
+        .toast--info {
+          --toast-c: var(--blue);
+        }
+        .toast.closing {
+          animation: toastOut 0.25s ease both;
+        }
+        .toast-icon {
+          color: var(--toast-c);
+          flex: none;
+          margin-top: 2px;
+          margin-inline-start: 6px;
+        }
+        .toast-msg {
+          font-size: 14.5px;
+          font-weight: 600;
+          line-height: 1.7;
+          word-break: break-word;
+        }
+        .toast-hint {
+          margin-top: 1px;
+          font-size: 11.5px;
+          color: var(--ink-3);
+        }
+        .toast-bar {
+          position: absolute;
+          inset-inline: 0;
+          bottom: 0;
+          height: 3px;
+          background: var(--toast-c);
+          opacity: 0.5;
+          transform-origin: right;
+          animation: toastBar 3.8s linear forwards;
+        }
+        .toast--warn .toast-bar {
+          animation-duration: 6.5s;
+        }
+        .toast.closing .toast-bar {
+          animation: none;
+        }
+
+        /* ---------- العارض (وضع قراءة داكن دائماً) ---------- */
+        .viewer {
+          --ink: #eaf0ff;
+          --ink-2: #a8b2dc;
+          --ink-3: #7480b0;
+          --sheet: #121a3a;
+          --sheet-2: #19224a;
+          --line: #25305e;
+          --line-strong: #36427c;
+          --blue: #8aa6ff;
+          --blue-ink: #aebfff;
+          --blue-soft: rgba(138, 166, 255, 0.16);
+          --on-blue: #0b1129;
+          --red: #ff7c82;
+          --red-soft: rgba(255, 124, 130, 0.15);
+          --green: #4fd69c;
+          --green-soft: rgba(79, 214, 156, 0.15);
+          --amber: #ffc24d;
+          --mark: rgba(255, 214, 64, 0.28);
+          position: fixed;
+          inset: 0;
+          z-index: 150;
+          background: #0a0f24;
+          display: flex;
+          flex-direction: column;
+          color: var(--ink);
+        }
+        .viewer-body {
+          position: relative;
+          flex: 1;
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+        }
+        .viewer-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 10px 14px;
+          padding-top: max(10px, env(safe-area-inset-top));
+          background: #0f1633;
+          border-bottom: 1px solid var(--line);
+        }
+        .viewer-title {
+          text-align: center;
+          min-width: 0;
+          flex: 1;
+        }
+        .viewer-title .n {
+          font-weight: 600;
+          font-size: 14.5px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .viewer-title .s {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          font-size: 11.5px;
+          color: var(--green);
+          font-weight: 500;
+        }
+        .viewer-title .s-warn {
+          color: var(--amber);
+        }
+        .viewer-actions {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex: none;
+        }
+        @media (max-width: 600px) {
+          .viewer-actions .lbl {
+            display: none;
+          }
+          .viewer-actions .btn {
+            width: 40px;
+            padding: 0;
+          }
+        }
         .viewer-center {
           flex: 1;
           display: flex;
           flex-direction: column;
           align-items: center;
           justify-content: center;
-          gap: 18px;
-          overflow: auto;
           padding: 24px;
-          color: #e6eee7;
+          gap: 20px;
+          overflow: auto;
         }
-        .pdf-wrap { position: relative; flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+        .viewer-glyph {
+          width: 88px;
+          height: 88px;
+          border-radius: 22px;
+          display: grid;
+          place-items: center;
+          background: var(--blue-soft);
+          color: var(--blue);
+        }
+
+        /* PDF viewer (هيكل ثابت يعتمد عليه العارض) */
+        .pdf-wrap {
+          position: relative;
+          flex: 1;
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+        }
         .pdf-scroll {
           flex: 1;
           overflow: auto;
-          overscroll-behavior: contain;
           -webkit-overflow-scrolling: touch;
           touch-action: pan-x pan-y;
-          background: #101a17;
+          background: #0a0f24;
+          overscroll-behavior: contain;
         }
-        .pdf-sizer { position: relative; min-width: 100%; }
-        .pdf-inner { position: absolute; transform-origin: 0 0; will-change: transform; }
-        .pdf-status { margin-top: 40px; padding: 0 20px; color: #aabbb0; font-weight: 600; text-align: center; }
+        .pdf-sizer {
+          position: relative;
+          min-width: 100%;
+        }
+        .pdf-inner {
+          position: absolute;
+          transform-origin: 0 0;
+          will-change: transform;
+        }
+        .pdf-status {
+          color: #94a3b8;
+          font-weight: 600;
+          margin-top: 40px;
+          text-align: center;
+          padding: 0 20px;
+        }
         .pdf-page-badge {
           position: absolute;
-          z-index: 20;
           top: 12px;
           left: 12px;
-          padding: 5px 10px;
-          border: 1px solid rgba(255, 255, 255, 0.13);
-          border-radius: 8px;
-          color: #e8f3e9;
-          background: rgba(24, 39, 34, 0.9);
-          font-size: 11px;
-          font-weight: 700;
+          background: rgba(15, 22, 51, 0.88);
+          border: 1px solid rgba(255, 255, 255, 0.12);
+          color: #cbd5ff;
+          font-size: 12px;
+          font-weight: 600;
+          padding: 4px 12px;
+          border-radius: 999px;
+          z-index: 20;
           pointer-events: none;
         }
         .pdf-toolbar {
           position: absolute;
-          z-index: 20;
           bottom: max(18px, env(safe-area-inset-bottom));
           left: 50%;
+          transform: translateX(-50%);
+          background: rgba(15, 22, 51, 0.94);
+          border: 1px solid #2a3566;
+          border-radius: 14px;
+          padding: 5px;
           display: flex;
           align-items: center;
-          gap: 8px;
-          padding: 6px 9px;
-          transform: translateX(-50%);
-          border: 1px solid rgba(226, 242, 232, 0.18);
-          border-radius: 15px;
-          background: rgba(24, 39, 34, 0.95);
-          box-shadow: 0 12px 26px rgba(0, 0, 0, 0.35);
+          gap: 4px;
+          box-shadow: 0 14px 30px rgba(0, 0, 0, 0.55);
+          z-index: 20;
         }
         .zoom-btn {
-          width: 35px;
-          height: 35px;
-          border: 1px solid rgba(226, 242, 232, 0.17);
+          width: 38px;
+          height: 38px;
           border-radius: 10px;
-          color: #15241c;
-          background: #92d9b7;
-          font-size: 19px;
+          border: none;
+          background: #8aa6ff;
+          color: #0b1129;
           font-weight: 700;
+          font-size: 20px;
+          cursor: pointer;
           line-height: 1;
+          transition: transform 0.1s ease;
+        }
+        .zoom-btn:active:not(:disabled) {
+          transform: scale(0.94);
+        }
+        .zoom-btn:disabled {
+          background: #1b2552;
+          color: #5b6389;
+        }
+        .zoom-label {
+          background: transparent;
+          border: none;
+          color: #eaf0ff;
+          font-weight: 600;
+          font-size: 13px;
+          min-width: 56px;
           cursor: pointer;
         }
-        .zoom-btn:disabled { color: #75867c; background: #26372f; cursor: not-allowed; }
-        .zoom-label { min-width: 52px; border: 0; color: #f0f5ef; background: transparent; font-size: 11px; font-weight: 600; cursor: pointer; }
-        .docx-paper h1,
-        .docx-paper h2,
-        .docx-paper h3 { margin: 14px 0 8px; color: #183b2d; }
-        .docx-paper p { margin-bottom: 10px; }
-        .docx-paper ul,
-        .docx-paper ol { padding-inline-start: 22px; margin-bottom: 10px; }
-        .docx-paper table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13px; }
-        .docx-paper td,
-        .docx-paper th { border: 1px solid #cedbd1; padding: 7px 10px; }
-        .docx-paper img { max-width: 100%; height: auto; border-radius: 8px; margin: 8px 0; }
 
-        @media (max-width: 980px) {
-          .overview-banner { grid-template-columns: minmax(0, 1fr) minmax(230px, 0.8fr); gap: 12px; padding: 24px; }
-          .overview-metric { padding-inline: 15px; }
-          .ai-layout { grid-template-columns: minmax(250px, 0.85fr) minmax(0, 1.2fr); }
-          .ai-actions-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-        }
-        @media (max-width: 720px) {
-          .header-row,
-          .main { width: min(100% - 28px, 600px); }
-          .header-row { min-height: 67px; }
-          .main { margin-top: 16px; }
-          .overview-banner { grid-template-columns: 1fr; gap: 15px; min-height: 0; margin-bottom: 31px; padding: 23px 21px; border-radius: 22px 22px 6px 22px; }
-          .overview-main h2 { font-size: 27px; }
-          .overview-main p { margin-bottom: 13px; }
-          .overview-rail { grid-template-columns: repeat(2, minmax(0, 1fr)); border-inline-start: 0; border-top: 1px solid rgba(226, 242, 232, 0.16); }
-          .overview-metric { min-height: 104px; padding: 13px 12px 5px; }
-          .overview-metric + .overview-metric { border-inline-start: 1px solid rgba(226, 242, 232, 0.16); }
-          .section-heading { align-items: flex-start; flex-direction: column; gap: 13px; margin-bottom: 16px; }
-          .section-heading-actions { width: 100%; justify-content: flex-start; }
-          .drive-toolbar,
-          .content-toolbar { align-items: stretch; flex-direction: column; }
-          .search-control { min-height: 45px; }
-          .filter-tabs { width: 100%; justify-content: space-between; }
-          .filter-tab { flex: 1; padding-inline: 6px; }
-          .resource-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 10px; }
-          .resource-card { min-height: 195px; padding: 14px; }
-          .ai-layout { grid-template-columns: 1fr; }
-          .ai-panel { position: static; }
-          .ai-candidate-list { max-height: 300px; }
-          .ai-workspace { padding: 12px; }
-          .ai-welcome { min-height: 290px; padding: 22px; }
-          .bottom-nav { width: calc(100% - 18px); bottom: max(10px, env(safe-area-inset-bottom)); gap: 1px; padding: 5px; border-radius: 18px; }
-          .nav-btn { min-height: 55px; gap: 3px; padding-inline: 1px; border-radius: 13px; }
-          .nav-icon { font-size: 16px; }
-          .nav-label { font-size: 9px; }
-          .viewer-bar { flex-wrap: wrap; gap: 8px; padding: 8px 10px; }
-          .viewer-title { order: -1; flex: 1 1 100%; padding-inline: 4px; }
-          .viewer-actions { flex: 1; justify-content: flex-start; }
-          .viewer-bar > .close-btn { margin-inline-start: auto; }
-          .toast { top: max(78px, env(safe-area-inset-top)); }
-        }
-        @media (max-width: 470px) {
-          .header-row,
-          .main { width: calc(100% - 22px); }
-          .brand-mark { width: 41px; height: 41px; border-radius: 13px 13px 13px 4px; }
-          .brand-copy strong { font-size: 19px; }
-          .brand-copy span { font-size: 9px; }
-          .header-actions { gap: 5px; }
-          .header-action { width: 39px; min-width: 39px; min-height: 39px; padding: 0; border-radius: 12px; }
-          .header-action-label { display: none; }
-          .overview-banner { padding: 20px 17px; }
-          .overview-main h2 { font-size: 24px; }
-          .overview-main p { font-size: 11px; }
-          .overview-metric-value { font-size: 18px; }
-          .overview-metric-value.count { font-size: 31px; }
-          .section-heading-main { gap: 10px; }
-          .section-mark { width: 42px; height: 42px; border-radius: 13px 13px 13px 4px; font-size: 18px; }
-          .section-heading h2 { font-size: 22px; }
-          .section-heading p { font-size: 11px; }
-          .section-heading-actions .section-count { min-height: 34px; }
-          .resource-grid { grid-template-columns: 1fr; }
-          .resource-card { min-height: 184px; }
-          .resource-actions { gap: 5px; }
-          .resource-actions .btn { flex: 1 1 auto; }
-          .resource-actions .btn-icon { flex: 0 0 38px; }
-          .download-tools { padding: 13px; }
-          .download-tools-row { align-items: flex-start; flex-direction: column; }
-          .download-tools-actions { width: 100%; justify-content: flex-start; }
-          .new-folder-row { align-items: stretch; flex-direction: column; }
-          .lock-card { padding: 20px 17px; }
-          .lock-card h2 { font-size: 19px; }
-          .ai-selected-card { align-items: flex-start; flex-direction: column; }
-          .ai-selected-card > .btn { align-self: flex-start; }
-          .ai-block { padding: 12px; }
-          .ai-action-btn { min-height: 72px; padding: 10px; }
-          .ai-action-btn span:last-child { font-size: 10px; }
-          .ext-ai-grid { grid-template-columns: 1fr; }
-          .ai-result-head { align-items: flex-start; flex-direction: column; }
-          .toast { grid-template-columns: 35px minmax(0, 1fr) 26px; gap: 8px; padding: 10px; }
-          .toast-icon { width: 34px; height: 34px; }
-          .toast-copy { font-size: 11px; }
-        }
         @media (prefers-reduced-motion: reduce) {
           *,
           *::before,
           *::after {
-            scroll-behavior: auto !important;
-            animation-duration: 0.01ms !important;
+            animation-duration: 0.001ms !important;
             animation-iteration-count: 1 !important;
-            transition-duration: 0.01ms !important;
+            transition-duration: 0.001ms !important;
+          }
+          .spin-icon {
+            animation-duration: 1.6s !important;
+            animation-iteration-count: infinite !important;
           }
         }
       `}</style>
@@ -5090,17 +5885,14 @@ export default function Home() {
 
         {isPrivacyBlackout && isProtectedScreen && (
           <div className="privacy-blackout" onClick={() => setIsPrivacyBlackout(false)}>
-            <div style={{ fontSize: 48 }}>🔒</div>
-            <h3 style={{ fontSize: 20, fontWeight: 700 }}>المحتوى محمي ضد التصوير والنسخ</h3>
-            <p style={{ fontSize: 13, color: '#a6b7ac', maxWidth: 340, lineHeight: 1.8 }}>
-              ملفات المكتبة ونتائج المساعد الذكي متاحة للقراءة داخل التطبيق فقط.
-            </p>
-            <button
-              className="cta primary"
-              style={{ marginTop: 8, padding: '12px 23px' }}
-              onClick={() => setIsPrivacyBlackout(false)}
-            >
-              العودة للقراءة 📖
+            <span className="privacy-ico">
+              <Icon name="shield" size={44} strokeWidth={1.5} />
+            </span>
+            <h3>المحتوى محمي ضد التصوير والنسخ</h3>
+            <p>ملفات المكتبة ونتائج المساعد الذكي متاحة للقراءة داخل التطبيق فقط.</p>
+            <button type="button" className="btn primary lg" onClick={() => setIsPrivacyBlackout(false)}>
+              <Icon name="open" size={18} />
+              <span>العودة للقراءة</span>
             </button>
           </div>
         )}
@@ -5109,26 +5901,22 @@ export default function Home() {
           <>
             <div className="toast-backdrop" onClick={dismissToast} />
             <div
-              className={`toast ${toast.type || 'info'} ${toast.closing ? 'closing' : ''}`}
-              onClick={dismissToast}
+              className={`toast toast--${toast.type || 'info'} ${toast.closing ? 'closing' : ''}`}
               role="status"
               aria-live="polite"
+              onClick={dismissToast}
             >
-              <div className="toast-icon">
-                {toast.type === 'success' ? '✓' : toast.type === 'warn' ? '!' : 'i'}
+              <span className="toast-icon">
+                <Icon
+                  name={toast.type === 'success' ? 'checkCircle' : toast.type === 'warn' ? 'alert' : 'info'}
+                  size={24}
+                />
+              </span>
+              <div className="toast-body">
+                <div className="toast-msg">{toast.msg}</div>
+                <div className="toast-hint">اضغط في أي مكان للإغلاق</div>
               </div>
-              <div className="toast-copy">
-                <div>{toast.msg}</div>
-                <div className="toast-hint">اضغط للإغلاق</div>
-              </div>
-              <button
-                type="button"
-                className="toast-close"
-                aria-label="إغلاق الإشعار"
-                onClick={dismissToast}
-              >
-                ×
-              </button>
+              <span className="toast-bar" aria-hidden="true" />
             </div>
           </>
         )}
@@ -5139,40 +5927,41 @@ export default function Home() {
             onContextMenu={(e) => isProtectedFile && e.preventDefault()}
           >
             <div className="viewer-bar">
-              <button type="button" className="close-btn" onClick={closeViewer}>
-                ✕ إغلاق
+              <button type="button" className="btn danger" onClick={closeViewer}>
+                <Icon name="x" size={17} />
+                <span>إغلاق</span>
               </button>
 
               <div className="viewer-title">
                 <div className="n">{activeFile.title || activeFile.name}</div>
-                {isProtectedFile ? (
-                  <span className="s" style={{ color: '#e2bd75' }}>
-                    🔒 محمي — للقراءة داخل التطبيق فقط
-                  </span>
-                ) : (
-                  activeFile.isLocal && <span className="s">⚡ يعمل بدون إنترنت من ذاكرة التطبيق</span>
-                )}
+                {viewerStatusNode}
               </div>
 
               <div className="viewer-actions">
                 {isSubscribed && (!activeFile.isLocal || activeFile.isGithub) && !activeFile.aiGenerated && (
                   <button
                     type="button"
-                    className="pill-btn"
+                    className={`btn ${savedIdsSet.has(activeFile.id) ? 'ok' : 'primary'}`}
                     onClick={() =>
-                      activeFile.isGithub
-                        ? saveGithubFileOffline(activeFile)
-                        : saveSingleFileOffline(activeFile)
+                      activeFile.isGithub ? saveGithubFileOffline(activeFile) : saveSingleFileOffline(activeFile)
                     }
                     disabled={savedIdsSet.has(activeFile.id) || downloadingIds[activeFile.id]}
+                    title={savedIdsSet.has(activeFile.id) ? 'محفوظ' : 'حفظ أوفلاين'}
                   >
-                    {savedIdsSet.has(activeFile.id) ? 'محفوظ ✓' : 'حفظ أوفلاين 📥'}
+                    <Icon name={savedIdsSet.has(activeFile.id) ? 'check' : 'download'} size={17} />
+                    <span className="lbl">{savedIdsSet.has(activeFile.id) ? 'محفوظ' : 'حفظ أوفلاين'}</span>
                   </button>
                 )}
 
                 {!isProtectedFile && (
-                  <button type="button" className="pill-btn" onClick={handleSaveActiveToDevice}>
-                    حفظ على الهاتف 📲
+                  <button
+                    type="button"
+                    className="btn soft"
+                    onClick={handleSaveActiveToDevice}
+                    title="حفظ على الهاتف"
+                  >
+                    <Icon name="phone" size={17} />
+                    <span className="lbl">حفظ على الهاتف</span>
                   </button>
                 )}
               </div>
@@ -5193,8 +5982,10 @@ export default function Home() {
                 />
               ) : isLocalAudio ? (
                 <div className="viewer-center">
-                  <div style={{ fontSize: 60 }}>🎧</div>
-                  <p style={{ fontWeight: 700, textAlign: 'center' }}>{activeFile.name}</p>
+                  <span className="viewer-glyph">
+                    <Icon name="bolt" size={40} />
+                  </span>
+                  <p style={{ fontWeight: 600, textAlign: 'center' }}>{activeFile.name}</p>
                   <audio controls autoPlay src={activeFile.url} style={{ width: '100%', maxWidth: 420 }} />
                 </div>
               ) : isLocalImage ? (
@@ -5217,7 +6008,7 @@ export default function Home() {
               ) : (
                 <iframe
                   src={activeFile.url}
-                  style={{ flex: 1, width: '100%', border: 'none', background: '#101a17' }}
+                  style={{ flex: 1, width: '100%', border: 'none', background: '#0A0F24' }}
                   title={activeFile.name}
                   allow="autoplay"
                 />
@@ -5226,11 +6017,10 @@ export default function Home() {
           </div>
         )}
 
-        <header className="app-header">
-          <div className="header-row">
-            <button
-              type="button"
-              className="brand-button"
+        <header className="topbar">
+          <div className="topbar-row">
+            <div
+              className="brand"
               onClick={() => {
                 if (isSubscribed) {
                   setActiveTab('drive');
@@ -5239,25 +6029,34 @@ export default function Home() {
                   setActiveTab('downloads');
                 }
               }}
-              aria-label="العودة إلى الرئيسية"
             >
-              <span className="brand-mark" aria-hidden="true">
-                <svg viewBox="0 0 28 28" fill="none">
-                  <path d="M5.5 6.5c3.5-1.4 7-.9 8.5.8v15c-1.5-1.7-5-2.2-8.5-.8v-15Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-                  <path d="M22.5 6.5c-3.5-1.4-7-.9-8.5.8v15c1.5-1.7 5-2.2 8.5-.8v-15Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-                  <path d="M9 10.2c1.3-.2 2.4 0 3.2.5M9 13.4c1.3-.2 2.4 0 3.2.5M19 10.2c-1.3-.2-2.4 0-3.2.5M19 13.4c-1.3-.2-2.4 0-3.2.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
-                </svg>
-              </span>
-              <span className="brand-copy">
-                <strong>دفتري</strong>
-                <span>دفترك الدراسي، أينما كنت</span>
-              </span>
-            </button>
+              <div className="logo" aria-hidden="true">
+                د
+              </div>
+              <div className="brand-text">
+                <div className="brand-line">
+                  <h1>دفتري</h1>
+                  <span
+                    className={`status-chip ${!isSubscribed ? 'is-danger' : isOfflineMode ? 'is-warn' : 'is-ok'
+                      }`}
+                  >
+                    {!isSubscribed
+                      ? isExpiredSub
+                        ? 'منتهي'
+                        : 'غير مشترك'
+                      : isOfflineMode
+                        ? 'أوفلاين'
+                        : 'مُحدّث تلقائياً'}
+                  </span>
+                </div>
+                <p>منصة المحاضرات والملخصات</p>
+              </div>
+            </div>
 
-            <div className="header-actions">
+            <div className="topbar-actions">
               <button
                 type="button"
-                className="header-action"
+                className="icon-btn"
                 onClick={() => {
                   if (!isSubscribed) {
                     showToast('هذه الميزة متاحة للمشتركين فقط', 'warn');
@@ -5265,364 +6064,233 @@ export default function Home() {
                   }
                   fetchDriveLive(true);
                 }}
-                aria-label="تحديث المحاضرات"
-                title="تحديث المحاضرات"
-                disabled={syncing}
+                aria-label="تحديث"
+                title="تحديث"
               >
-                <span className={`header-action-icon ${syncing ? 'spin-icon' : ''}`}>↻</span>
-                <span className="header-action-label">{syncing ? 'جارٍ التحديث' : 'تحديث'}</span>
+                <Icon name="refresh" size={19} className={syncing ? 'spin-icon' : ''} />
               </button>
               <button
                 type="button"
-                className="header-action"
+                className="icon-btn"
                 onClick={() => setDark(!dark)}
-                aria-label={dark ? 'تفعيل الوضع الفاتح' : 'تفعيل الوضع الداكن'}
-                title={dark ? 'الوضع الفاتح' : 'الوضع الداكن'}
+                aria-label="تبديل المظهر"
+                title="تبديل المظهر"
               >
-                <span className="header-action-icon" aria-hidden="true">{dark ? '☼' : '☾'}</span>
-                <span className="header-action-label">{dark ? 'فاتح' : 'داكن'}</span>
+                <Icon name={dark ? 'sun' : 'moon'} size={19} />
               </button>
             </div>
           </div>
         </header>
 
-        <main className="main">
-          <section className="overview-banner" aria-label="نظرة عامة على دراستك">
-            <div className="overview-main">
-              <div className="overview-kicker">
-                <span className="overview-kicker-mark" aria-hidden="true" />
-                مساحة دراستك
-                <span aria-hidden="true">/</span>
-                كل شيء في مكانه
-              </div>
-              <h2>من المحاضرة إلى الفكرة الواضحة.</h2>
-              <p>
-                ملفاتك، مراجعاتك، ومساعد المذاكرة في دفتر واحد — جاهز تفتحه وقت ما تحتاجه.
-              </p>
-              <div className="overview-status-row">
-                <span className={`overview-status ${isSubscribed ? '' : 'locked'}`}>
-                  <span className="overview-status-dot" aria-hidden="true" />
-                  {isSubscribed
-                    ? 'الاشتراك نشط'
-                    : isExpiredSub
-                      ? 'انتهت صلاحية الاشتراك'
-                      : 'الاشتراك غير مفعّل'}
-                </span>
-                <span className={`overview-status ${isOfflineMode ? 'offline' : ''}`}>
-                  <span className="overview-status-dot" aria-hidden="true" />
-                  {isOfflineMode ? 'تعمل الآن دون اتصال' : syncing ? 'جارٍ تحديث المواد' : 'المزامنة جاهزة'}
-                </span>
-              </div>
-            </div>
-            <div className="overview-rail">
-              <div className="overview-metric">
-                <span className="metric-marker" aria-hidden="true">⌁</span>
-                <span className="overview-metric-label">حالة الاشتراك</span>
-                <strong className="overview-metric-value">
-                  {isSubscribed ? 'مفعّل' : isExpiredSub ? 'منتهي' : 'غير مفعّل'}
-                </strong>
-                <span className="overview-metric-note">
-                  {isSubscribed ? 'المواد والمكتبة والمساعد متاحة' : 'أدخل كودك لفتح كامل المنصة'}
-                </span>
-              </div>
-              <div className="overview-metric">
-                <span className="metric-marker" aria-hidden="true">↓</span>
-                <span className="overview-metric-label">ملفات محفوظة أوفلاين</span>
-                <strong className="overview-metric-value count">{savedFiles.length}</strong>
-                <span className="overview-metric-note">جاهزة للقراءة من التنزيلات</span>
-              </div>
-            </div>
-          </section>
+        <main className="shell">
+          {renderCover()}
 
-          {!isSubscribed && activeTab !== 'downloads' ? (
-            <section className="page-section locked-page" aria-labelledby="locked-title">
-              <div className="section-heading">
-                <div className="section-heading-main">
-                  <span className="section-mark" aria-hidden="true">🔐</span>
-                  <div>
-                    <span className="section-overline">استكمل إعداد دفترِك</span>
-                    <h2 id="locked-title">افتح مساحة الدراسة كاملة</h2>
-                    <p>التنزيلات المحفوظة تظل متاحة، وباقي الأقسام تفتح بعد التفعيل.</p>
+          <div key={activeTab} className="view">
+            {!isSubscribed && activeTab !== 'downloads' ? (
+              <div className="view-gap">{renderActivationCard()}</div>
+            ) : activeTab === 'drive' ? (
+              <>
+                {renderPageHead({
+                  title: current.name,
+                  sub: `${formatArNum(foldersCount)} مجلد و${formatArNum(filesCount)} ملف`,
+                  actions: stack.length > 1 ? renderBackBtn(() => navigateTo(stack.length - 2)) : null,
+                })}
+
+                {renderCrumbs(
+                  stack.map((s, i) => ({ key: i, label: s.name })),
+                  (_, i) => navigateTo(i)
+                )}
+
+                <div className="toolbar">
+                  {renderSearch(search, setSearch, `ابحث عن مادة أو محاضرة داخل ${current.name}...`)}
+                  <div className="segmented" role="tablist" aria-label="تصفية العناصر">
+                    {[
+                      { id: 'all', label: 'الكل', n: foldersCount + filesCount },
+                      { id: 'folder', label: 'المجلدات', n: foldersCount },
+                      { id: 'file', label: 'الملفات', n: filesCount },
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={filterType === tab.id}
+                        className={`seg ${filterType === tab.id ? 'active' : ''}`}
+                        onClick={() => setFilterType(tab.id)}
+                      >
+                        <span>{tab.label}</span>
+                        <span className="seg-n">{formatArNum(tab.n)}</span>
+                      </button>
+                    ))}
                   </div>
                 </div>
-              </div>
-              {renderActivationCard()}
-            </section>
-          ) : activeTab === 'drive' ? (
-            <section className="page-section" aria-labelledby="drive-title">
-              <div className="section-heading">
-                <div className="section-heading-main">
-                  <span className="section-mark" aria-hidden="true">☁️</span>
-                  <div>
-                    <span className="section-overline">مساحة المحاضرات</span>
-                    <h2 id="drive-title">{current.name}</h2>
-                    <p>رتّب ملفات المقرر، افتحها مباشرة، أو احفظها لوقت انقطاع الإنترنت.</p>
-                  </div>
-                </div>
-                <div className="section-heading-actions">
-                  <span className="section-count">{foldersCount + filesCount} <strong>عنصر</strong></span>
-                  {stack.length > 1 && (
-                    <button type="button" className="btn btn-soft" onClick={() => navigateTo(stack.length - 2)}>
-                      رجوع ↩
-                    </button>
-                  )}
-                </div>
-              </div>
 
-              <nav className="breadcrumb-row" aria-label="مسار المجلد">
-                {stack.map((step, i) => (
-                  <span key={i} className="breadcrumb-item">
-                    <button
-                      type="button"
-                      className={`breadcrumb-button ${i === stack.length - 1 ? 'active' : ''}`}
-                      aria-current={i === stack.length - 1 ? 'page' : undefined}
-                      onClick={() => navigateTo(i)}
-                    >
-                      {step.name}
-                    </button>
-                    {i < stack.length - 1 && <span className="breadcrumb-separator" aria-hidden="true">/</span>}
-                  </span>
-                ))}
-              </nav>
+                {loading
+                  ? renderLoading('جاري مزامنة المحاضرات من Drive...')
+                  : filtered.length === 0
+                    ? renderEmpty('folder', 'لا توجد ملفات مطابقة هنا')
+                    : (() => {
+                      const folderEls = [];
+                      const fileEls = [];
+                      filtered.forEach((item, idx) => {
+                        if (item.type === 'folder') {
+                          const isFolderDownloading = downloadingIds[item.id];
+                          folderEls.push(
+                            renderFolderCard({
+                              id: idx,
+                              name: item.name,
+                              sub: `يحتوي على ${formatArNum((item.children || []).length)} عناصر`,
+                              onOpen: () => {
+                                setStack([...stack, item]);
+                                setSearch('');
+                                setFilterType('all');
+                              },
+                              foot: (
+                                <button
+                                  type="button"
+                                  className="btn sm soft"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    saveEntireFolderOffline(item);
+                                  }}
+                                  disabled={isFolderDownloading}
+                                >
+                                  {isFolderDownloading ? (
+                                    <>
+                                      <Icon name="loader" size={15} className="spin-icon" />
+                                      <span>جاري الحفظ...</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Icon name="download" size={15} />
+                                      <span>تنزيل الكل</span>
+                                    </>
+                                  )}
+                                </button>
+                              ),
+                            })
+                          );
+                          return;
+                        }
 
-              <div className="drive-toolbar">
-                <label className="search-control">
-                  <span className="search-symbol" aria-hidden="true">⌕</span>
-                  <input
-                    type="search"
-                    className="search-input"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder={`ابحث في ${current.name}...`}
-                    aria-label={`ابحث في ${current.name}`}
-                  />
-                  {search && (
-                    <button type="button" className="search-clear" onClick={() => setSearch('')} aria-label="مسح البحث">
-                      ×
-                    </button>
-                  )}
-                </label>
-                <div className="filter-tabs" role="tablist" aria-label="تصفية المواد">
-                  {[
-                    { id: 'all', label: 'الكل', count: foldersCount + filesCount },
-                    { id: 'folder', label: 'المجلدات', count: foldersCount },
-                    { id: 'file', label: 'الملفات', count: filesCount },
-                  ].map((tab) => (
-                    <button
-                      type="button"
-                      key={tab.id}
-                      role="tab"
-                      aria-selected={filterType === tab.id}
-                      className={`filter-tab ${filterType === tab.id ? 'active' : ''}`}
-                      onClick={() => setFilterType(tab.id)}
-                    >
-                      {tab.label}<span className="filter-count">{tab.count}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
+                        const meta = getFileIcon(item.name);
+                        const isSaved = savedIdsSet.has(item.id);
+                        const isBusy = downloadingIds[item.id];
+                        const canAi = isAiSupportedFile(item.name, item.mimeType);
 
-              {loading ? (
-                <div className="state-panel" role="status">
-                  <span className="state-icon spin-icon">◌</span>
-                  <strong>جارٍ مزامنة المحاضرات</strong>
-                  <p>نجهّز قائمة المواد من Drive. يمكنك متابعة تنزيلاتك المحفوظة في هذه الأثناء.</p>
-                </div>
-              ) : filtered.length === 0 ? (
-                <div className="state-panel">
-                  <span className="state-icon">⌕</span>
-                  <strong>{search ? 'ما لقيناش نتيجة مطابقة' : 'لا توجد ملفات في هذا المجلد بعد'}</strong>
-                  <p>{search ? 'جرّب كلمة أقصر أو غيّر نوع العناصر من خيارات التصفية.' : 'عند إضافة محاضرات للمقرر، ستظهر هنا مرتبة حسب المجلد.'}</p>
-                  {search && <button type="button" className="btn btn-soft" onClick={() => setSearch('')}>مسح البحث</button>}
-                </div>
-              ) : (
-                <div className="resource-grid">
-                  {filtered.map((item, idx) => {
-                    if (item.type === 'folder') {
-                      const isFolderDownloading = downloadingIds[item.id];
+                        fileEls.push(
+                          <article key={idx} className={`file ${isSaved ? 'saved' : ''}`}>
+                            <div className="file-row">
+                              <button type="button" className="file-main" onClick={() => handleOpenFile(item, false)}>
+                                {renderFileTile({ name: item.name, color: meta.color })}
+                                <span className="file-text">
+                                  <span className="file-name">{item.name}</span>
+                                  <span className="file-meta">{meta.label}</span>
+                                </span>
+                              </button>
+                              <div className="file-actions">
+                                {canAi && renderAiButton(item)}
+                                <button
+                                  type="button"
+                                  className={`btn sm ${isSaved ? 'ok' : 'soft'}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (isSaved) setActiveTab('downloads');
+                                    else saveSingleFileOffline(item);
+                                  }}
+                                  disabled={isBusy}
+                                >
+                                  {renderSaveLabel(isBusy, isSaved, 'تنزيل')}
+                                </button>
+                              </div>
+                            </div>
+                          </article>
+                        );
+                      });
                       return (
-                        <article key={item.id || idx} className="resource-card folder-card">
-                          <div className="resource-card-top">
-                            <span className="resource-icon" aria-hidden="true">📁</span>
-                            <span className="resource-kind">مجلد</span>
-                          </div>
-                          <button
-                            type="button"
-                            className="resource-title-button"
-                            onClick={() => {
-                              setStack([...stack, item]);
-                              setSearch('');
-                              setFilterType('all');
-                            }}
-                          >
-                            {item.name}
-                          </button>
-                          <span className="resource-description">يحتوي على {(item.children || []).length} عناصر</span>
-                          <div className="resource-footer">
-                            <span className="folder-open-cue">فتح المجلد <span aria-hidden="true">↖</span></span>
-                            <button
-                              type="button"
-                              className="btn btn-soft"
-                              onClick={() => saveEntireFolderOffline(item)}
-                              disabled={isFolderDownloading}
-                            >
-                              {isFolderDownloading ? 'جارٍ الحفظ...' : 'تنزيل الكل 📥'}
-                            </button>
-                          </div>
-                        </article>
+                        <>
+                          {folderEls.length > 0 && <div className="folders">{folderEls}</div>}
+                          {fileEls.length > 0 && <div className="files">{fileEls}</div>}
+                        </>
                       );
-                    }
+                    })()}
+              </>
+            ) : activeTab === 'downloads' ? (
+              <>
+                {!isSubscribed && <div className="view-gap">{renderActivationCard()}</div>}
 
-                    const meta = getFileIcon(item.name);
-                    const isSaved = savedIdsSet.has(item.id);
-                    const isBusy = downloadingIds[item.id];
-                    const canAi = isAiSupportedFile(item.name, item.mimeType);
+                {renderPageHead({
+                  title: !isSubscribed
+                    ? 'محاضرات الـ PDF المحفوظة'
+                    : currentOfflineFolder === 'root'
+                      ? 'قسم التنزيلات المحفوظة'
+                      : currentFolderObj?.name || 'مجلد محفوظ',
+                  sub: (
+                    <>
+                      <Icon name={isSubscribed ? 'bolt' : 'clock'} size={15} />
+                      <span>
+                        {isSubscribed
+                          ? 'متاح بدون إنترنت داخل التطبيق'
+                          : 'وضع القراءة المحدود — ملفات الـ PDF المحفوظة من المحاضرات فقط'}
+                      </span>
+                    </>
+                  ),
+                  actions:
+                    isSubscribed && currentOfflineFolder !== 'root'
+                      ? renderBackBtn(() => setCurrentOfflineFolder(currentFolderObj?.parentId || 'root'))
+                      : null,
+                })}
 
-                    return (
-                      <article key={item.id || idx} className="resource-card file-card">
-                        <div className="resource-card-top">
-                          <span className="resource-icon file-type" style={{ color: meta.color, background: `${meta.color}20` }} aria-hidden="true">
-                            {meta.icon}
-                          </span>
-                          {isSaved ? <span className="offline-chip">✓ محفوظ أوفلاين</span> : <span className="resource-kind">ملف</span>}
-                        </div>
-                        <button type="button" className="resource-title-button" onClick={() => handleOpenFile(item, false)}>
-                          {item.name}
-                        </button>
-                        <span className="resource-description">{meta.label} · اضغط لفتح الملف</span>
-                        <div className="resource-actions">
-                          {canAi && (
-                            <button
-                              type="button"
-                              className="btn btn-icon btn-quiet"
-                              onClick={() => handleSelectLectureForAi(item)}
-                              title="اسأل المساعد الذكي عن هذا الملف"
-                              aria-label={`اسأل المساعد الذكي عن ${item.name}`}
-                            >
-                              🤖
-                            </button>
-                          )}
-                          <button type="button" className="btn btn-soft" onClick={() => handleOpenFile(item, false)}>
-                            فتح 📖
-                          </button>
-                          <button
-                            type="button"
-                            className={`btn ${isSaved ? 'btn-done' : 'btn-primary'}`}
-                            onClick={() => {
-                              if (isSaved) setActiveTab('downloads');
-                              else saveSingleFileOffline(item);
-                            }}
-                            disabled={isBusy}
-                          >
-                            {isBusy ? '⏳ جارٍ الحفظ' : isSaved ? 'في التنزيلات ✓' : 'حفظ أوفلاين'}
-                          </button>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          ) : activeTab === 'downloads' ? (
-            <section className="page-section" aria-labelledby="downloads-title">
-              {!isSubscribed && renderActivationCard()}
+                {isSubscribed && (
+                  <>
+                    {renderCrumbs(
+                      [
+                        { key: 'root', label: 'التنزيلات', id: 'root' },
+                        ...offlinePath.map((f) => ({ key: f.id, label: f.name, id: f.id })),
+                      ],
+                      (step) => setCurrentOfflineFolder(step.id)
+                    )}
 
-              <div className="section-heading">
-                <div className="section-heading-main">
-                  <span className="section-mark" aria-hidden="true">📥</span>
-                  <div>
-                    <span className="section-overline">خزنتك على هذا الجهاز</span>
-                    <h2 id="downloads-title">
-                      {!isSubscribed
-                        ? 'محاضرات الـ PDF المحفوظة'
-                        : currentOfflineFolder === 'root'
-                          ? 'التنزيلات المحفوظة'
-                          : currentFolderObj?.name || 'مجلد محفوظ'}
-                    </h2>
-                    <p>
-                      {isSubscribed
-                        ? 'ملفاتك المحفوظة تبقى قريبة منك حتى دون اتصال.'
-                        : 'يمكنك قراءة ملفات PDF التي حفظتها من المحاضرات مسبقاً.'}
-                    </p>
-                  </div>
-                </div>
-                <div className="section-heading-actions">
-                  <span className="section-count">{visibleOfflineFiles.length} <strong>ملف محفوظ</strong></span>
-                  {isSubscribed && currentOfflineFolder !== 'root' && (
-                    <button
-                      type="button"
-                      className="btn btn-soft"
-                      onClick={() => setCurrentOfflineFolder(currentFolderObj?.parentId || 'root')}
-                    >
-                      رجوع ↩
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {isSubscribed && (
-                <>
-                  <nav className="breadcrumb-row download-crumbs" aria-label="مسار التنزيلات">
-                    <span className="breadcrumb-item">
+                    <div className="vault-bar">
                       <button
                         type="button"
-                        className={`breadcrumb-button ${currentOfflineFolder === 'root' ? 'active' : ''}`}
-                        onClick={() => setCurrentOfflineFolder('root')}
-                        aria-current={currentOfflineFolder === 'root' ? 'page' : undefined}
+                        className="btn primary lg"
+                        onClick={() => fileInputRef.current && fileInputRef.current.click()}
+                        disabled={uploading}
                       >
-                        التنزيلات
+                        {uploading ? (
+                          <>
+                            <Icon name="loader" size={18} className="spin-icon" />
+                            <span>جاري الرفع...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Icon name="upload" size={18} />
+                            <span>رفع ملف من جهازك</span>
+                          </>
+                        )}
                       </button>
-                    </span>
-                    {offlinePath.map((f, i) => (
-                      <span key={f.id} className="breadcrumb-item">
-                        <span className="breadcrumb-separator" aria-hidden="true">/</span>
-                        <button
-                          type="button"
-                          className={`breadcrumb-button ${i === offlinePath.length - 1 ? 'active' : ''}`}
-                          onClick={() => setCurrentOfflineFolder(f.id)}
-                          aria-current={i === offlinePath.length - 1 ? 'page' : undefined}
-                        >
-                          {f.name}
-                        </button>
-                      </span>
-                    ))}
-                  </nav>
-
-                  <div className="download-tools">
-                    <div className="download-tools-row">
-                      <div className="download-tools-copy">
-                        <strong>أضف ما تحتاجه للمراجعة</strong>
-                        <span>ارفع ملفاً من جهازك أو أنشئ مجلداً لتنظيم المحاضرات المحفوظة.</span>
-                      </div>
-                      <div className="download-tools-actions">
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          multiple
-                          accept=".pdf,.txt,.pptx,.ppt,.docx,.doc,.xlsx,.xls,application/pdf,text/plain,audio/*,image/*,video/*"
-                          onChange={handleUploadFiles}
-                          style={{ display: 'none' }}
-                        />
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          onClick={() => fileInputRef.current?.click()}
-                          disabled={uploading}
-                        >
-                          {uploading ? '⏳ جارٍ الرفع...' : '＋ رفع ملف من جهازك'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-soft"
-                          onClick={() => setShowNewFolderInput(!showNewFolderInput)}
-                        >
-                          {showNewFolderInput ? 'إلغاء' : '＋ مجلد جديد'}
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        className="btn lg"
+                        onClick={() => setShowNewFolderInput(!showNewFolderInput)}
+                        aria-expanded={showNewFolderInput}
+                      >
+                        <Icon name="folderPlus" size={18} />
+                        <span>مجلد جديد</span>
+                      </button>
                     </div>
 
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      accept=".pdf,.txt,.pptx,.ppt,.docx,.doc,.xlsx,.xls,application/pdf,text/plain,audio/*,image/*,video/*"
+                      onChange={handleUploadFiles}
+                      style={{ display: 'none' }}
+                    />
+
                     {showNewFolderInput && (
-                      <div className="new-folder-row">
+                      <div className="inline-form">
                         <input
                           type="text"
                           className="text-input"
@@ -5630,798 +6298,753 @@ export default function Home() {
                           onChange={(e) => setNewFolderName(e.target.value)}
                           onKeyDown={(e) => e.key === 'Enter' && handleCreateCustomFolder()}
                           placeholder="اسم المجلد الجديد..."
-                          autoFocus
                           aria-label="اسم المجلد الجديد"
+                          autoFocus
                         />
-                        <button type="button" className="btn btn-primary" onClick={handleCreateCustomFolder}>
-                          إنشاء المجلد
+                        <button type="button" className="btn primary" onClick={handleCreateCustomFolder}>
+                          إنشاء
                         </button>
                       </div>
                     )}
-                  </div>
-                </>
-              )}
+                  </>
+                )}
 
-              {!isSubscribed && (
-                <div className="download-intro-note">
-                  <span aria-hidden="true">ⓘ</span>
-                  تظهر هنا فقط ملفات PDF التي حفظتها من المحاضرات. فعّل اشتراكك لتنظيم الملفات والمجلدات.
-                </div>
-              )}
-
-              {visibleOfflineFolders.length === 0 && visibleOfflineFiles.length === 0 ? (
-                <div className="state-panel">
-                  <span className="state-icon">📥</span>
-                  <strong>{isSubscribed ? 'المجلد فاضي حالياً' : 'لا توجد ملفات PDF محفوظة من المحاضرات'}</strong>
-                  <p>
-                    {isSubscribed
-                      ? 'ارفع ملفاً من جهازك، أو احفظ محاضرة من قسم المواد لتظهر هنا.'
-                      : 'يمكنك العودة إلى قراءة ملفات PDF التي نزّلتها من المواد عند الاتصال.'}
-                  </p>
-                </div>
-              ) : (
-                <div className="resource-grid">
-                  {visibleOfflineFolders.map((fld) => {
-                    const countInside = savedFiles.filter((f) => f.folderId === fld.id).length;
-                    const subCount = savedFolders.filter((f) => f.parentId === fld.id).length;
-                    return (
-                      <article key={fld.id} className="resource-card folder-card">
-                        <div className="resource-card-top">
-                          <span className="resource-icon" aria-hidden="true">📁</span>
-                          <span className="resource-kind">مجلد محفوظ</span>
-                        </div>
-                        <button type="button" className="resource-title-button" onClick={() => setCurrentOfflineFolder(fld.id)}>
-                          {fld.name}
-                        </button>
-                        <span className="resource-description">
-                          {countInside} ملفات{subCount > 0 ? ` · ${subCount} مجلدات` : ''}
-                        </span>
-                        <div className="resource-footer">
-                          <button type="button" className="btn btn-soft" onClick={() => setCurrentOfflineFolder(fld.id)}>
-                            فتح المجلد ↖
-                          </button>
-                          <button type="button" className="btn btn-danger" onClick={() => handleDeleteOfflineFolder(fld.id)}>
-                            حذف 🗑️
-                          </button>
-                        </div>
-                      </article>
-                    );
-                  })}
-
-                  {visibleOfflineFiles.map((fileObj) => {
-                    const meta = fileObj.kind && AI_KIND_TAGS[fileObj.kind]
-                      ? { icon: AI_KIND_TAGS[fileObj.kind].icon, color: AI_KIND_TAGS[fileObj.kind].color }
-                      : getFileIcon(fileObj.name);
-                    const sizeMB = fileObj.size ? (fileObj.size / (1024 * 1024)).toFixed(1) + ' MB' : '';
-                    const canAi = isAiSupportedFile(fileObj.name, fileObj.mimeType);
-                    const isProtectedItem = Boolean(
-                      fileObj.isGithub ||
-                      fileObj.aiGenerated ||
-                      String(fileObj.id || '').startsWith('gh_') ||
-                      String(fileObj.id || '').startsWith('ai_')
-                    );
-
-                    return (
-                      <article key={fileObj.id} className="resource-card file-card">
-                        <div className="resource-card-top">
-                          <span className="resource-icon file-type" style={{ color: meta.color, background: `${meta.color}20` }} aria-hidden="true">
-                            {meta.icon}
-                          </span>
-                          {fileObj.aiGenerated ? (
-                            <span className="resource-kind" style={{ color: meta.color, background: `${meta.color}18` }}>
-                              {fileObj.kindTag || 'نتيجة ذكية'}
-                            </span>
-                          ) : isProtectedItem ? (
-                            <span className="resource-kind">مكتبة محمية 🔒</span>
-                          ) : fileObj.uploaded ? (
-                            <span className="resource-kind">مرفوع من جهازك</span>
-                          ) : (
-                            <span className="offline-chip">✓ محفوظ أوفلاين</span>
-                          )}
-                        </div>
-                        <button type="button" className="resource-title-button" onClick={() => handleOpenFile(fileObj, true)}>
-                          {fileObj.title || fileObj.name}
-                        </button>
-                        <span className="resource-description">
-                          {fileObj.aiGenerated
-                            ? `${new Date(fileObj.savedAt || Date.now()).toLocaleDateString('ar-EG')} · محمي داخل التطبيق`
-                            : isProtectedItem
-                              ? 'من المكتبة · القراءة داخل التطبيق فقط'
-                              : fileObj.uploaded
-                                ? 'ملف من جهازك'
-                                : 'محفوظ على هذا الجهاز'}
-                          {sizeMB && !fileObj.aiGenerated ? ` · ${sizeMB}` : ''}
-                        </span>
-                        <div className="resource-actions">
-                          {isSubscribed && canAi && !fileObj.aiGenerated && (
-                            <button
-                              type="button"
-                              className="btn btn-icon btn-quiet"
-                              onClick={() => handleSelectLectureForAi(fileObj)}
-                              title="اسأل الذكاء الاصطناعي"
-                              aria-label={`اسأل الذكاء الاصطناعي عن ${fileObj.name}`}
-                            >
-                              🤖
-                            </button>
-                          )}
-                          <button type="button" className="btn btn-soft" onClick={() => handleOpenFile(fileObj, true)}>
-                            فتح 📖
-                          </button>
-                          {isSubscribed && (
-                            <button
-                              type="button"
-                              className="btn btn-danger btn-icon"
-                              onClick={() => handleDeleteOfflineFile(fileObj.id)}
-                              aria-label={`حذف ${fileObj.name}`}
-                            >
-                              🗑️
-                            </button>
-                          )}
-                        </div>
-                        {isSubscribed && (sortedSavedFolders.length > 0 || fileObj.folderId !== 'root') && (
-                          <label className="move-row">
-                            <span>نقل إلى مجلد:</span>
-                            <select
-                              className="select"
-                              value={fileObj.folderId}
-                              onChange={(e) => handleMoveSavedFile(fileObj, e.target.value)}
-                              aria-label={`نقل ${fileObj.name} إلى مجلد`}
-                            >
-                              <option value="root">الرئيسية (التنزيلات)</option>
-                              {sortedSavedFolders.map((f) => (
-                                <option key={f.id} value={f.id}>{f.name}</option>
-                              ))}
-                            </select>
-                          </label>
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          ) : activeTab === 'library' ? (
-            <section className="page-section" aria-labelledby="library-title">
-              <div className="section-heading">
-                <div className="section-heading-main">
-                  <span className="section-mark" aria-hidden="true">📚</span>
-                  <div>
-                    <span className="section-overline">مراجعات وامتحانات مشتركة · قراءة محمية</span>
-                    <h2 id="library-title">{currentLibrary.name}</h2>
-                    <p>ملفات المراجعة التي أُضيفت للمكتبة تظهر هنا للجميع.</p>
-                  </div>
-                </div>
-                <div className="section-heading-actions">
-                  <button
-                    type="button"
-                    className="btn btn-soft"
-                    onClick={() => loadLibraryFolder(currentLibrary, true, false)}
-                    disabled={libraryLoading}
-                  >
-                    {libraryLoading ? '⏳ جارٍ التحديث' : 'تحديث القائمة ↻'}
-                  </button>
-                  {libraryStack.length > 1 && (
-                    <button type="button" className="btn btn-soft" onClick={() => navigateLibraryTo(libraryStack.length - 2)}>
-                      رجوع ↩
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <nav className="breadcrumb-row" aria-label="مسار المكتبة">
-                {libraryStack.map((step, i) => (
-                  <span key={i} className="breadcrumb-item">
-                    <button
-                      type="button"
-                      className={`breadcrumb-button ${i === libraryStack.length - 1 ? 'active' : ''}`}
-                      aria-current={i === libraryStack.length - 1 ? 'page' : undefined}
-                      onClick={() => navigateLibraryTo(i)}
-                    >
-                      {step.name}
-                    </button>
-                    {i < libraryStack.length - 1 && <span className="breadcrumb-separator" aria-hidden="true">/</span>}
-                  </span>
-                ))}
-              </nav>
-
-              <div className="content-toolbar">
-                <label className="search-control">
-                  <span className="search-symbol" aria-hidden="true">⌕</span>
-                  <input
-                    type="search"
-                    className="search-input"
-                    value={librarySearch}
-                    onChange={(e) => setLibrarySearch(e.target.value)}
-                    placeholder={`ابحث داخل ${currentLibrary.name}...`}
-                    aria-label={`ابحث داخل ${currentLibrary.name}`}
-                  />
-                  {librarySearch && (
-                    <button type="button" className="search-clear" onClick={() => setLibrarySearch('')} aria-label="مسح البحث">×</button>
-                  )}
-                </label>
-              </div>
-
-              {libraryLoading ? (
-                <div className="state-panel" role="status">
-                  <span className="state-icon spin-icon">◌</span>
-                  <strong>جارٍ تحميل المكتبة</strong>
-                  <p>يتم تجهيز ملفات المراجعة والامتحانات.</p>
-                </div>
-              ) : filteredLibraryItems.length === 0 ? (
-                <div className="state-panel">
-                  <span className="state-icon">📚</span>
-                  <strong>لا توجد ملفات أو مجلدات هنا حالياً</strong>
-                  <p>
-                    {libraryError || 'أي ملف PDF أو مجلد يُضاف داخل مكتبة المراجعات سيظهر هنا تلقائياً.'}
-                  </p>
-                </div>
-              ) : (
-                <div className="resource-grid">
-                  {filteredLibraryItems.map((item) => {
-                    if (item.type === 'folder') {
-                      return (
-                        <article key={item.id} className="resource-card folder-card">
-                          <div className="resource-card-top">
-                            <span className="resource-icon" aria-hidden="true">📁</span>
-                            <span className="resource-kind">مجلد مراجعات</span>
-                          </div>
-                          <button
-                            type="button"
-                            className="resource-title-button"
-                            onClick={() => {
-                              setLibrarySearch('');
-                              loadLibraryFolder(item, false, true);
-                            }}
-                          >
-                            {item.name}
-                          </button>
-                          <span className="resource-description">افتح المجلد لمشاهدة محتواه</span>
-                          <div className="resource-footer">
-                            <button
-                              type="button"
-                              className="btn btn-soft"
-                              onClick={() => {
-                                setLibrarySearch('');
-                                loadLibraryFolder(item, false, true);
-                              }}
-                            >
-                              فتح المجلد ↖
-                            </button>
-                          </div>
-                        </article>
-                      );
-                    }
-
-                    const isSaved = savedIdsSet.has(item.id);
-                    const isBusy = downloadingIds[item.id];
-                    const sizeMB = item.size ? (item.size / (1024 * 1024)).toFixed(1) + ' MB' : 'ملف PDF';
-
-                    return (
-                      <article key={item.id} className="resource-card file-card">
-                        <div className="resource-card-top">
-                          <span className="resource-icon file-type" style={{ color: '#c16d5f', background: 'rgba(193,109,95,0.13)' }} aria-hidden="true">📕</span>
-                          {isSaved ? <span className="offline-chip">✓ محفوظ أوفلاين</span> : <span className="resource-kind">PDF · محمي 🔒</span>}
-                        </div>
-                        <button type="button" className="resource-title-button" onClick={() => handleOpenGithubFile(item)}>
-                          {item.name}
-                        </button>
-                        <span className="resource-description">{sizeMB} · للقراءة داخل التطبيق فقط</span>
-                        <div className="resource-actions">
-                          <button
-                            type="button"
-                            className="btn btn-icon btn-quiet"
-                            onClick={() => handleSelectLectureForAi(item)}
-                            title="اسأل المساعد الذكي عن هذا الملف"
-                            aria-label={`اسأل المساعد الذكي عن ${item.name}`}
-                          >
-                            🤖
-                          </button>
-                          <button type="button" className="btn btn-soft" onClick={() => handleOpenGithubFile(item)}>
-                            فتح داخل التطبيق
-                          </button>
-                          <button
-                            type="button"
-                            className={`btn ${isSaved ? 'btn-done' : 'btn-primary'}`}
-                            onClick={() => {
-                              if (isSaved) setActiveTab('downloads');
-                              else saveGithubFileOffline(item);
-                            }}
-                            disabled={isBusy}
-                          >
-                            {isBusy ? '⏳ جارٍ الحفظ' : isSaved ? 'في التنزيلات ✓' : 'حفظ أوفلاين'}
-                          </button>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          ) : activeTab === 'videos' ? (
-            <section className="page-section" aria-labelledby="videos-title">
-              <div className="section-heading">
-                <div className="section-heading-main">
-                  <span className="section-mark" aria-hidden="true">🎬</span>
-                  <div>
-                    <span className="section-overline">مكتبة الشروحات المرئية</span>
-                    <h2 id="videos-title">{currentVideos.name}</h2>
-                    <p>انتقل بين المواد وافتح شرح الفيديو مباشرة.</p>
-                  </div>
-                </div>
-                <div className="section-heading-actions">
-                  <button
-                    type="button"
-                    className="btn btn-soft"
-                    onClick={() => loadVideosFolder(currentVideos, true, false)}
-                    disabled={videosLoading}
-                  >
-                    {videosLoading ? '⏳ جارٍ التحديث' : 'تحديث القائمة ↻'}
-                  </button>
-                  {videosStack.length > 1 && (
-                    <button type="button" className="btn btn-soft" onClick={() => navigateVideosTo(videosStack.length - 2)}>
-                      رجوع ↩
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <nav className="breadcrumb-row" aria-label="مسار الفيديوهات">
-                {videosStack.map((step, i) => (
-                  <span key={i} className="breadcrumb-item">
-                    <button
-                      type="button"
-                      className={`breadcrumb-button ${i === videosStack.length - 1 ? 'active' : ''}`}
-                      aria-current={i === videosStack.length - 1 ? 'page' : undefined}
-                      onClick={() => navigateVideosTo(i)}
-                    >
-                      {step.name}
-                    </button>
-                    {i < videosStack.length - 1 && <span className="breadcrumb-separator" aria-hidden="true">/</span>}
-                  </span>
-                ))}
-              </nav>
-
-              <div className="content-toolbar">
-                <label className="search-control">
-                  <span className="search-symbol" aria-hidden="true">⌕</span>
-                  <input
-                    type="search"
-                    className="search-input"
-                    value={videosSearch}
-                    onChange={(e) => setVideosSearch(e.target.value)}
-                    placeholder={`ابحث داخل ${currentVideos.name}...`}
-                    aria-label={`ابحث داخل ${currentVideos.name}`}
-                  />
-                  {videosSearch && (
-                    <button type="button" className="search-clear" onClick={() => setVideosSearch('')} aria-label="مسح البحث">×</button>
-                  )}
-                </label>
-              </div>
-
-              {videosLoading ? (
-                <div className="state-panel" role="status">
-                  <span className="state-icon spin-icon">◌</span>
-                  <strong>جارٍ تحميل الفيديوهات</strong>
-                  <p>نجهّز قائمة الشروحات.</p>
-                </div>
-              ) : filteredVideosItems.length === 0 ? (
-                <div className="state-panel">
-                  <span className="state-icon">🎬</span>
-                  <strong>لا توجد فيديوهات أو مجلدات هنا حالياً</strong>
-                  <p>{videosError || 'أي مادة أو ترم يضاف هنا سيظهر تلقائياً.'}</p>
-                </div>
-              ) : (
-                <div className="resource-grid">
-                  {filteredVideosItems.map((item) => {
-                    if (item.type === 'folder') {
-                      return (
-                        <article key={item.id} className="resource-card folder-card">
-                          <div className="resource-card-top">
-                            <span className="resource-icon" aria-hidden="true">📁</span>
-                            <span className="resource-kind">مجلد فيديوهات</span>
-                          </div>
-                          <button
-                            type="button"
-                            className="resource-title-button"
-                            onClick={() => {
-                              setVideosSearch('');
-                              loadVideosFolder(item, false, true);
-                            }}
-                          >
-                            {item.name}
-                          </button>
-                          <span className="resource-description">افتح المجلد لاستعراض الشروحات</span>
-                          <div className="resource-footer">
-                            <button
-                              type="button"
-                              className="btn btn-soft"
-                              onClick={() => {
-                                setVideosSearch('');
-                                loadVideosFolder(item, false, true);
-                              }}
-                            >
-                              فتح المجلد ↖
-                            </button>
-                          </div>
-                        </article>
-                      );
-                    }
-
-                    return (
-                      <article key={item.id} className="resource-card file-card">
-                        <div className="resource-card-top">
-                          <span className="resource-icon video-type" aria-hidden="true">▶</span>
-                          <span className="resource-kind">شرح فيديو</span>
-                        </div>
-                        <button
-                          type="button"
-                          className="resource-title-button"
-                          onClick={() => item.url && window.open(item.url, '_blank', 'noopener,noreferrer')}
-                        >
-                          {item.name}
-                        </button>
-                        <span className="resource-description">{item.subtitle}</span>
-                        <div className="resource-footer">
-                          <span className="folder-open-cue">يفتح في YouTube ↗</span>
-                          <button
-                            type="button"
-                            className="btn btn-primary"
-                            onClick={() => item.url && window.open(item.url, '_blank', 'noopener,noreferrer')}
-                          >
-                            مشاهدة 🎬
-                          </button>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          ) : (
-            <section className="page-section" aria-labelledby="ai-title">
-              <div className="section-heading">
-                <div className="section-heading-main">
-                  <span className="section-mark" aria-hidden="true">✦</span>
-                  <div>
-                    <span className="section-overline">مساعد المذاكرة الذكي</span>
-                    <h2 id="ai-title">حوّل محاضرتك إلى فهم وخطة مراجعة</h2>
-                    <p>اختر ملفاً، ثم اطلب ملخصاً أو شرحاً أو اختباراً قصيراً.</p>
-                  </div>
-                </div>
-                <span className="ai-heading-count">{remainingQuestions} من {DAILY_AI_LIMIT} أسئلة مخصصة اليوم</span>
-              </div>
-
-              <div className="ai-layout">
-                <aside className="ai-panel" aria-label="اختيار ملف للمساعد الذكي">
-                  <div className="ai-panel-head">
-                    <div>
-                      <span>مصادر المذاكرة</span>
-                      <h3>اختر ملفاً للدراسة</h3>
-                    </div>
-                    <span className="ai-panel-counter">{aiCandidates.length}</span>
-                  </div>
-
-                  <div className="ai-source-tabs" role="tablist" aria-label="مصدر الملفات">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={aiSourceTab === 'drive'}
-                      className={`ai-source-tab ${aiSourceTab === 'drive' ? 'active' : ''}`}
-                      onClick={() => setAiSourceTab('drive')}
-                    >
-                      مواد الدرايف · {allDriveAiFiles.length}
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={aiSourceTab === 'downloads'}
-                      className={`ai-source-tab ${aiSourceTab === 'downloads' ? 'active' : ''}`}
-                      onClick={() => setAiSourceTab('downloads')}
-                    >
-                      التنزيلات · {allOfflineAiFiles.length}
-                    </button>
-                  </div>
-
-                  <label className="search-control ai-panel-search">
-                    <span className="search-symbol" aria-hidden="true">⌕</span>
-                    <input
-                      type="search"
-                      className="search-input"
-                      value={aiSearch}
-                      onChange={(e) => setAiSearch(e.target.value)}
-                      placeholder="ابحث باسم المحاضرة..."
-                      aria-label="ابحث عن ملف للمساعد الذكي"
-                    />
-                    {aiSearch && (
-                      <button type="button" className="search-clear" onClick={() => setAiSearch('')} aria-label="مسح البحث">×</button>
-                    )}
-                  </label>
-
-                  {aiCandidates.length === 0 ? (
-                    <div className="ai-panel-empty">
-                      <span aria-hidden="true">📄</span>
-                      <strong>لا توجد ملفات مدعومة هنا</strong>
-                      <p>
-                        {aiSourceTab === 'downloads'
-                          ? 'ارفع أو احفظ ملف PDF أو PowerPoint أو Word أو Excel ليظهر هنا.'
-                          : 'تحقق من اتصال الإنترنت أو اختر ملفاً محفوظاً من التنزيلات.'}
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="ai-candidate-list">
-                      {aiCandidates.map((item, idx) => {
-                        const meta = getFileIcon(item.name);
-                        const selected = Boolean(aiSelectedLecture && aiSelectedLecture.id === item.id);
-                        return (
-                          <button
-                            type="button"
-                            key={item.id || idx}
-                            className={`ai-candidate ${selected ? 'active' : ''}`}
-                            onClick={() => handleSelectLectureForAi(item)}
-                            aria-pressed={selected}
-                          >
-                            <span className="ai-candidate-icon" style={{ color: meta.color, background: `${meta.color}20` }} aria-hidden="true">
-                              {meta.icon}
-                            </span>
-                            <span className="ai-candidate-copy">
-                              <strong>{item.name}</strong>
-                              <span>{item.folderPath || (item.uploaded ? 'مرفوع من جهازك' : 'محفوظ أوفلاين')}</span>
-                            </span>
-                            <span className="ai-candidate-action">{selected ? 'محدد ✓' : 'اختيار'}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </aside>
-
-                <div className="ai-workspace">
-                  {!aiSelectedLecture ? (
-                    <div className="ai-welcome">
-                      <span className="ai-welcome-mark" aria-hidden="true">✦</span>
-                      <small>مساحة المذاكرة الذكية</small>
-                      <h3>ابدأ من ملف، والباقي علينا.</h3>
-                      <p>
-                        اختر محاضرة من القائمة. يقرأ دفتري محتواها، ثم يجهّز لك ملخصاً أو شرحاً أو أسئلة تدريبية. يمكنك أيضاً كتابة سؤالك الخاص أو متابعة العمل في ChatGPT وGemini.
-                      </p>
-                      <div className="ai-welcome-steps" aria-label="خطوات استخدام المساعد">
-                        <span>اختيار ملف</span>
-                        <span>قراءة المحتوى</span>
-                        <span>مراجعة ذكية</span>
+                {visibleOfflineFolders.length === 0 && visibleOfflineFiles.length === 0 ? (
+                  renderEmpty(
+                    'download',
+                    isSubscribed ? 'المجلد فاضي حالياً' : 'لا توجد ملفات PDF محفوظة من المحاضرات',
+                    isSubscribed ? (
+                      <>
+                        اضغط <strong>&quot;رفع ملف من جهازك&quot;</strong> لإضافة PDF أو ملفات من موبايلك هنا،
+                        <br />
+                        أو نزّل أي محاضرة من قسم المواد وهتتحفظ تفتحها من غير نت!
+                      </>
+                    ) : (
+                      'يظهر هنا فقط ملفات الـ PDF التي تم تنزيلها من داخل المحاضرات للقراءة.'
+                    )
+                  )
+                ) : (
+                  <>
+                    {visibleOfflineFolders.length > 0 && (
+                      <div className="folders">
+                        {visibleOfflineFolders.map((fld) => {
+                          const countInside = savedFiles.filter((f) => f.folderId === fld.id).length;
+                          const subCount = savedFolders.filter((f) => f.parentId === fld.id).length;
+                          return renderFolderCard({
+                            id: fld.id,
+                            name: fld.name,
+                            sub: `${formatArNum(countInside)} ملفات${subCount > 0 ? ` و${formatArNum(subCount)} مجلدات` : ''
+                              }`,
+                            onOpen: () => setCurrentOfflineFolder(fld.id),
+                            foot: (
+                              <button
+                                type="button"
+                                className="btn sm danger"
+                                onClick={() => handleDeleteOfflineFolder(fld.id)}
+                              >
+                                <Icon name="trash" size={15} />
+                                <span>حذف</span>
+                              </button>
+                            ),
+                          });
+                        })}
                       </div>
-                    </div>
-                  ) : (
+                    )}
+
+                    {visibleOfflineFiles.length > 0 && (
+                      <div className="files">
+                        {visibleOfflineFiles.map((fileObj) => {
+                          const kindTagInfo = fileObj.kind && AI_KIND_TAGS[fileObj.kind];
+                          const meta = kindTagInfo
+                            ? { icon: kindTagInfo.icon, color: kindTagInfo.color }
+                            : getFileIcon(fileObj.name);
+                          const sizeMB = fileObj.size ? (fileObj.size / (1024 * 1024)).toFixed(1) + ' MB' : '';
+                          const canAi = isAiSupportedFile(fileObj.name, fileObj.mimeType);
+                          const isProtectedItem = Boolean(
+                            fileObj.isGithub ||
+                            fileObj.aiGenerated ||
+                            String(fileObj.id || '').startsWith('gh_') ||
+                            String(fileObj.id || '').startsWith('ai_')
+                          );
+                          const kindColor = (fileObj.kind && AI_KIND_TAGS[fileObj.kind]?.color) || '#38bdf8';
+                          return (
+                            <article key={fileObj.id} className="file saved-vault">
+                              <div className="file-row">
+                                <button
+                                  type="button"
+                                  className="file-main"
+                                  onClick={() => handleOpenFile(fileObj, true)}
+                                >
+                                  {renderFileTile({
+                                    name: fileObj.name,
+                                    color: meta.color,
+                                    special: fileObj.aiGenerated
+                                      ? AI_KIND_ICON[fileObj.kind] || 'sparkle'
+                                      : undefined,
+                                  })}
+                                  <span className="file-text">
+                                    <span className="file-name">{fileObj.title || fileObj.name}</span>
+                                    <span className="file-meta file-meta--ok">
+                                      {fileObj.aiGenerated ? (
+                                        <>
+                                          <span
+                                            className="tag"
+                                            style={{ background: `${kindColor}26`, color: 'var(--ink)' }}
+                                          >
+                                            {fileObj.kindTag || 'نتيجة'}
+                                          </span>
+                                          <span>
+                                            {new Date(fileObj.savedAt || Date.now()).toLocaleDateString('ar-EG')}
+                                          </span>
+                                          <span className="meta-lock">
+                                            <Icon name="lock" size={12} /> محمي
+                                          </span>
+                                        </>
+                                      ) : isProtectedItem ? (
+                                        <span className="meta-lock">
+                                          <Icon name="lock" size={12} /> من المكتبة، محمي داخل التطبيق
+                                        </span>
+                                      ) : (
+                                        <>
+                                          <span>{fileObj.uploaded ? 'مرفوع من جهازك' : 'محفوظ أوفلاين'}</span>
+                                          {sizeMB && <span>{sizeMB}</span>}
+                                        </>
+                                      )}
+                                    </span>
+                                  </span>
+                                </button>
+
+                                <div className="file-actions">
+                                  {isSubscribed && canAi && !fileObj.aiGenerated && renderAiButton(fileObj)}
+                                  <button
+                                    type="button"
+                                    className="btn sm soft"
+                                    onClick={() => handleOpenFile(fileObj, true)}
+                                  >
+                                    <Icon name="open" size={15} />
+                                    <span>فتح</span>
+                                  </button>
+                                  {isSubscribed && (
+                                    <button
+                                      type="button"
+                                      className="btn sm danger icon"
+                                      onClick={() => handleDeleteOfflineFile(fileObj.id)}
+                                      aria-label="حذف"
+                                      title="حذف"
+                                    >
+                                      <Icon name="trash" size={16} />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {isSubscribed && (sortedSavedFolders.length > 0 || fileObj.folderId !== 'root') && (
+                                <div className="move-row">
+                                  <span>نقل إلى مجلد:</span>
+                                  <select
+                                    className="select"
+                                    value={fileObj.folderId}
+                                    onChange={(e) => handleMoveSavedFile(fileObj, e.target.value)}
+                                  >
+                                    <option value="root">الرئيسية (التنزيلات)</option>
+                                    {sortedSavedFolders.map((f) => (
+                                      <option key={f.id} value={f.id}>
+                                        {f.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                )}
+              </>
+            ) : activeTab === 'library' ? (
+              <>
+                {renderPageHead({
+                  title: currentLibrary.name,
+                  sub: (
                     <>
-                      <div className="ai-selected-card">
-                        <div className="ai-selected-copy">
-                          <span className="resource-icon" aria-hidden="true">📘</span>
-                          <div>
-                            <span>الملف المحدد</span>
-                            <strong>{aiSelectedLecture.name}</strong>
-                            <small>{aiSelectedLecture.folderPath || (aiSelectedLecture.uploaded ? 'مرفوع من جهازك' : 'مصدر محفوظ')}</small>
+                      <Icon name="shield" size={15} />
+                      <span>المراجعات والامتحانات المشتركة (محمية داخل التطبيق)</span>
+                    </>
+                  ),
+                  actions: (
+                    <>
+                      <button
+                        type="button"
+                        className="btn soft"
+                        onClick={() => loadLibraryFolder(currentLibrary, true, false)}
+                        disabled={libraryLoading}
+                      >
+                        <Icon name="refresh" size={16} className={libraryLoading ? 'spin-icon' : ''} />
+                        <span>{libraryLoading ? 'جاري التحديث...' : 'تحديث'}</span>
+                      </button>
+                      {libraryStack.length > 1 && renderBackBtn(() => navigateLibraryTo(libraryStack.length - 2))}
+                    </>
+                  ),
+                })}
+
+                {renderCrumbs(
+                  libraryStack.map((s, i) => ({ key: i, label: s.name })),
+                  (_, i) => navigateLibraryTo(i)
+                )}
+
+                <div className="toolbar">
+                  {renderSearch(librarySearch, setLibrarySearch, `ابحث داخل ${currentLibrary.name}...`)}
+                </div>
+
+                {libraryLoading ? (
+                  renderLoading('جاري تحميل ملفات المكتبة...')
+                ) : filteredLibraryItems.length === 0 ? (
+                  renderEmpty(
+                    'library',
+                    'لا توجد ملفات أو مجلدات هنا حالياً',
+                    libraryError || (
+                      <>
+                        أي مجلد أو ملف PDF يُرفع داخل مجلد <strong>pdfs</strong> سيظهر هنا للجميع تلقائياً.
+                      </>
+                    )
+                  )
+                ) : (
+                  (() => {
+                    const folderEls = [];
+                    const fileEls = [];
+                    filteredLibraryItems.forEach((item) => {
+                      const openFolder = () => {
+                        setLibrarySearch('');
+                        loadLibraryFolder(item, false, true);
+                      };
+                      if (item.type === 'folder') {
+                        folderEls.push(
+                          renderFolderCard({
+                            id: item.id,
+                            name: item.name,
+                            sub: 'مجلد مراجعات',
+                            onOpen: openFolder,
+                            foot: (
+                              <button type="button" className="btn sm soft" onClick={openFolder}>
+                                <Icon name="open" size={15} />
+                                <span>فتح</span>
+                              </button>
+                            ),
+                          })
+                        );
+                        return;
+                      }
+
+                      const isSaved = savedIdsSet.has(item.id);
+                      const isBusy = downloadingIds[item.id];
+                      const sizeMB = item.size ? (item.size / (1024 * 1024)).toFixed(1) + ' MB' : 'ملف PDF';
+
+                      fileEls.push(
+                        <article key={item.id} className={`file ${isSaved ? 'saved' : ''}`}>
+                          <div className="file-row">
+                            <button type="button" className="file-main" onClick={() => handleOpenGithubFile(item)}>
+                              {renderFileTile({ name: 'x.pdf', color: '#fb7185' })}
+                              <span className="file-text">
+                                <span className="file-name">{item.name}</span>
+                                <span className="file-meta">
+                                  <span>{sizeMB}</span>
+                                  <span className="meta-lock">
+                                    <Icon name="lock" size={12} /> قراءة داخل التطبيق فقط
+                                  </span>
+                                </span>
+                              </span>
+                            </button>
+                            <div className="file-actions">
+                              {renderAiButton(item)}
+                              <button
+                                type="button"
+                                className={`btn sm ${isSaved ? 'ok' : 'soft'}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (isSaved) setActiveTab('downloads');
+                                  else saveGithubFileOffline(item);
+                                }}
+                                disabled={isBusy}
+                              >
+                                {renderSaveLabel(isBusy, isSaved, 'حفظ أوفلاين')}
+                              </button>
+                            </div>
                           </div>
-                        </div>
+                        </article>
+                      );
+                    });
+                    return (
+                      <>
+                        {folderEls.length > 0 && <div className="folders">{folderEls}</div>}
+                        {fileEls.length > 0 && <div className="files">{fileEls}</div>}
+                      </>
+                    );
+                  })()
+                )}
+              </>
+            ) : activeTab === 'videos' ? (
+              <>
+                {renderPageHead({
+                  title: currentVideos.name,
+                  sub: (
+                    <>
+                      <Icon name="video" size={15} />
+                      <span>شروحات وكورسات يوتيوب</span>
+                    </>
+                  ),
+                  actions: (
+                    <>
+                      <button
+                        type="button"
+                        className="btn soft"
+                        onClick={() => loadVideosFolder(currentVideos, true, false)}
+                        disabled={videosLoading}
+                      >
+                        <Icon name="refresh" size={16} className={videosLoading ? 'spin-icon' : ''} />
+                        <span>{videosLoading ? 'جاري التحديث...' : 'تحديث'}</span>
+                      </button>
+                      {videosStack.length > 1 && renderBackBtn(() => navigateVideosTo(videosStack.length - 2))}
+                    </>
+                  ),
+                })}
+
+                {renderCrumbs(
+                  videosStack.map((s, i) => ({ key: i, label: s.name })),
+                  (_, i) => navigateVideosTo(i)
+                )}
+
+                <div className="toolbar">
+                  {renderSearch(videosSearch, setVideosSearch, `ابحث داخل ${currentVideos.name}...`)}
+                </div>
+
+                {videosLoading ? (
+                  renderLoading('جاري تحميل الفيديوهات...')
+                ) : filteredVideosItems.length === 0 ? (
+                  renderEmpty(
+                    'video',
+                    'لا توجد فيديوهات أو مجلدات هنا حالياً',
+                    videosError || 'أي مادة أو ترم يُضاف مستقبلاً سيظهر هنا تلقائياً.'
+                  )
+                ) : (
+                  (() => {
+                    const folderEls = [];
+                    const fileEls = [];
+                    filteredVideosItems.forEach((item) => {
+                      const openFolder = () => {
+                        setVideosSearch('');
+                        loadVideosFolder(item, false, true);
+                      };
+                      if (item.type === 'folder') {
+                        folderEls.push(
+                          renderFolderCard({
+                            id: item.id,
+                            name: item.name,
+                            sub: 'مجلد فيديوهات',
+                            onOpen: openFolder,
+                            foot: (
+                              <button type="button" className="btn sm soft" onClick={openFolder}>
+                                <Icon name="open" size={15} />
+                                <span>فتح</span>
+                              </button>
+                            ),
+                          })
+                        );
+                        return;
+                      }
+                      const watch = () => item.url && window.open(item.url, '_blank', 'noopener,noreferrer');
+                      fileEls.push(
+                        <article key={item.id} className="file video">
+                          <div className="file-row">
+                            <button type="button" className="file-main" onClick={watch}>
+                              <span className="ft ft--video">
+                                <Icon name="video" size={24} />
+                              </span>
+                              <span className="file-text">
+                                <span className="file-name">{item.name}</span>
+                                <span className="file-meta">{item.subtitle}</span>
+                              </span>
+                            </button>
+                            <div className="file-actions">
+                              <button type="button" className="btn sm soft" onClick={watch}>
+                                <Icon name="external" size={15} />
+                                <span>مشاهدة</span>
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    });
+                    return (
+                      <>
+                        {folderEls.length > 0 && <div className="folders">{folderEls}</div>}
+                        {fileEls.length > 0 && <div className="files">{fileEls}</div>}
+                      </>
+                    );
+                  })()
+                )}
+              </>
+            ) : (
+              <>
+                <div className="ai-head">
+                  <span className="ai-head-ico">
+                    <Icon name="sparkle" size={26} />
+                  </span>
+                  <div className="ai-head-text">
+                    <h2 className="page-title">مساعد المذاكرة الذكي</h2>
+                    <p className="page-sub">
+                      {aiSelectedLecture ? 'اختر أمراً جاهزاً أو اسأل عن أي جزء في الملف' : 'اختر محاضرة أو ملف للبدء'}
+                    </p>
+                  </div>
+                </div>
+
+                {aiSelectedLecture && (
+                  <div className="ai-file">
+                    <span className="ai-file-ico">
+                      <Icon name="fileText" size={20} />
+                    </span>
+                    <div className="ai-file-text">
+                      <div className="ai-file-name">{aiSelectedLecture.name}</div>
+                      <div className="ai-file-status">
+                        {aiExtracting ? (
+                          <span className="st st-wait">
+                            <Icon name="loader" size={14} className="spin-icon" /> جاري استخراج النص من الملف...
+                          </span>
+                        ) : aiExtractedText ? (
+                          <span className="st st-ok">
+                            <Icon name="checkCircle" size={14} /> تم قراءة{' '}
+                            {aiExtractedText.length.toLocaleString('ar-EG')} حرف من الملف
+                          </span>
+                        ) : (
+                          <span className="st st-bad">
+                            <Icon name="alert" size={14} /> تعذر استخراج نص من هذا الملف
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        setAiSelectedLecture(null);
+                        setAiExtractedText('');
+                        setAiResponse('');
+                        setAiResultAction('');
+                      }}
+                    >
+                      <Icon name="back" size={16} />
+                      <span>تغيير الملف</span>
+                    </button>
+                  </div>
+                )}
+
+                {!aiSelectedLecture ? (
+                  <div className="ai-pick">
+                    <div className="ai-picker">
+                      <div className="segmented segmented--full" role="tablist" aria-label="مصدر الملفات">
                         <button
                           type="button"
-                          className="btn btn-soft"
-                          onClick={() => {
-                            setAiSelectedLecture(null);
-                            setAiExtractedText('');
-                            setAiResponse('');
-                            setAiResultAction('');
-                          }}
+                          role="tab"
+                          aria-selected={aiSourceTab === 'drive'}
+                          className={`seg ${aiSourceTab === 'drive' ? 'active' : ''}`}
+                          onClick={() => setAiSourceTab('drive')}
                         >
-                          تغيير الملف ↩
+                          <span>ملفات الدرايف</span>
+                          <span className="seg-n">{formatArNum(allDriveAiFiles.length)}</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={aiSourceTab === 'downloads'}
+                          className={`seg ${aiSourceTab === 'downloads' ? 'active' : ''}`}
+                          onClick={() => setAiSourceTab('downloads')}
+                        >
+                          <span>قسم التنزيلات</span>
+                          <span className="seg-n">{formatArNum(allOfflineAiFiles.length)}</span>
                         </button>
                       </div>
 
-                      {aiExtracting ? (
-                        <div className="ai-read-status" role="status">
-                          <span className="spin-icon" aria-hidden="true">◌</span>
-                          <span>جارٍ استخراج النص من الملف وتجهيزه للمراجعة...</span>
-                        </div>
-                      ) : aiExtractedText ? (
-                        <div className="ai-read-status success">
-                          <span aria-hidden="true">✓</span>
-                          <span>تمت قراءة {aiExtractedText.length.toLocaleString('ar-EG')} حرفاً — الملف جاهز.</span>
-                        </div>
+                      <div className="toolbar toolbar--tight">
+                        {renderSearch(aiSearch, setAiSearch, 'ابحث باسم المحاضرة أو الملف...')}
+                      </div>
+
+                      {aiCandidates.length === 0 ? (
+                        renderEmpty(
+                          'fileText',
+                          'لا توجد ملفات مدعومة متاحة هنا',
+                          aiSourceTab === 'downloads'
+                            ? 'نزّل أو ارفع ملف PDF أو PowerPoint أو Word أو Excel في قسم التنزيلات ليظهر هنا'
+                            : 'تأكد من اتصال الإنترنت لتحميل قائمة ملفات الدرايف'
+                        )
                       ) : (
-                        <div className="ai-read-status warn">
-                          <span aria-hidden="true">!</span>
-                          <span>تعذر استخراج نص من الملف. جرّب ملفاً نصياً أو PDF قابلاً للبحث.</span>
+                        <div className="pick-list">
+                          {aiCandidates.map((item, idx) => {
+                            const meta = getFileIcon(item.name);
+                            return (
+                              <article key={item.id || idx} className="file">
+                                <div className="file-row">
+                                  <button
+                                    type="button"
+                                    className="file-main"
+                                    onClick={() => handleSelectLectureForAi(item)}
+                                  >
+                                    {renderFileTile({ name: item.name, color: meta.color })}
+                                    <span className="file-text">
+                                      <span className="file-name">{item.name}</span>
+                                      <span className="file-meta">
+                                        {item.folderPath || (item.uploaded ? 'مرفوع من جهازك' : 'محفوظ أوفلاين')}
+                                      </span>
+                                    </span>
+                                  </button>
+                                  <div className="file-actions">
+                                    <button
+                                      type="button"
+                                      className="btn sm soft"
+                                      onClick={() => handleSelectLectureForAi(item)}
+                                    >
+                                      <Icon name="sparkle" size={15} />
+                                      <span>اختيار</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              </article>
+                            );
+                          })}
                         </div>
                       )}
+                    </div>
 
-                      <div className="ai-block">
-                        <div className="ai-block-head">
-                          <strong>أوامر جاهزة للملف</strong>
-                          <span>النتائج قابلة للحفظ في التنزيلات</span>
-                        </div>
-                        <div className="ai-actions-grid">
-                          {[
-                            { id: 'summary', icon: '📝', label: 'ملخص شامل' },
-                            { id: 'explain', icon: '💡', label: 'شرح مبسط' },
-                            { id: 'quiz', icon: '❓', label: 'كويز سريع' },
-                            { id: 'exam', icon: '📋', label: 'امتحان متوقع' },
-                          ].map((btn) => (
-                            <button
-                              type="button"
-                              key={btn.id}
-                              className={`ai-action-btn ${aiActiveAction === btn.id ? 'active' : ''}`}
-                              onClick={() => handleRunAiAction(btn.id)}
-                              disabled={aiExtracting || aiGenerating || !aiExtractedText}
-                            >
-                              <span aria-hidden="true">{btn.icon}</span>
-                              <span>{btn.label}</span>
-                            </button>
-                          ))}
-                        </div>
+                    <aside className="ai-intro">
+                      <p className="ai-intro-lead">
+                        اختر أي ملف <strong>PDF أو PowerPoint (pptx) أو Word (docx) أو Excel (xlsx)</strong> من{' '}
+                        <strong>مواد الدرايف</strong> أو <strong>قسم التنزيلات</strong> لعمل ملخص أو شرح أو كويز عليه
+                        فوراً.
+                      </p>
+                      <ul className="ai-caps">
+                        {AI_ACTIONS.map((a) => (
+                          <li key={a.id} style={{ '--c': AI_KIND_TAGS[a.id].color }}>
+                            <span className="cap-ico">
+                              <Icon name={a.icon} size={19} />
+                            </span>
+                            <span className="cap-text">
+                              <b>{a.label}</b>
+                              <span>{a.desc}</span>
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </aside>
+                  </div>
+                ) : (
+                  <div className="ai-work">
+                    <section className="ai-actions" style={{ gridArea: 'actions' }}>
+                      <div className="panel-head">
+                        <h3>أوامر جاهزة للملف</h3>
+                        <span className="panel-hint">تُحفظ للدفعة تلقائياً</span>
                       </div>
+                      <div className="act-grid">
+                        {AI_ACTIONS.map((btn) => (
+                          <button
+                            key={btn.id}
+                            type="button"
+                            className={`act ${aiActiveAction === btn.id ? 'active' : ''}`}
+                            style={{ '--c': AI_KIND_TAGS[btn.id].color }}
+                            onClick={() => handleRunAiAction(btn.id)}
+                            disabled={aiExtracting || aiGenerating || !aiExtractedText}
+                          >
+                            <span className="act-ico">
+                              {aiGenerating && aiActiveAction === btn.id ? (
+                                <Icon name="loader" size={20} className="spin-icon" />
+                              ) : (
+                                <Icon name={btn.icon} size={20} />
+                              )}
+                            </span>
+                            <span className="act-label">{btn.label}</span>
+                            <span className="act-desc">{btn.desc}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
 
-                      <div className="ai-block">
-                        <div className="ai-block-head">
-                          <strong>اسأل سؤالاً عن الملف</strong>
-                          <span className={`daily-limit-badge ${remainingQuestions <= 0 ? 'limit' : ''}`}>
-                            متبقي {remainingQuestions} من {DAILY_AI_LIMIT}
-                          </span>
-                        </div>
+                    <section className="ai-composer" style={{ gridArea: 'composer' }}>
+                      <div className="panel-head">
+                        <h3>اسأل سؤالاً مخصصاً في الملف</h3>
+                      </div>
+                      <div className="composer">
                         <textarea
-                          className="ai-question-textarea"
+                          className="composer-input"
                           value={aiCustomQuestion}
                           onChange={(e) => setAiCustomQuestion(e.target.value)}
-                          placeholder="مثال: وضّح لي الفرق بين المفهومين في الصفحة الخامسة..."
+                          placeholder="اكتب سؤالك هنا (مثلاً: اشرحلي الجزئية بتاعة كذا أو لخصلي الجزء ده)..."
+                          aria-label="سؤالك عن الملف"
                           disabled={aiExtracting || aiGenerating || !aiExtractedText}
-                          aria-label="اكتب سؤالك عن المحاضرة"
                         />
+                        <div className="composer-foot">
+                          <div className={`quota ${remainingQuestions > 0 ? '' : 'quota--empty'}`}>
+                            <span className="quota-dots" aria-hidden="true">
+                              {Array.from({ length: DAILY_AI_LIMIT }).map((_, i) => (
+                                <i key={i} className={i < remainingQuestions ? 'on' : ''} />
+                              ))}
+                            </span>
+                            <span className="quota-text">
+                              متبقي {remainingQuestions} من {DAILY_AI_LIMIT} أسئلة اليوم
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn primary"
+                            onClick={() => handleRunAiAction('custom')}
+                            disabled={
+                              aiExtracting ||
+                              aiGenerating ||
+                              !aiExtractedText ||
+                              remainingQuestions <= 0 ||
+                              !aiCustomQuestion.trim()
+                            }
+                          >
+                            {aiGenerating && aiActiveAction === 'custom' ? (
+                              <>
+                                <Icon name="loader" size={17} className="spin-icon" />
+                                <span>جاري تجهيز الإجابة...</span>
+                              </>
+                            ) : remainingQuestions <= 0 ? (
+                              <>
+                                <span>انتهت أسئلتك الـ 5 اليوم — كمل بالأسفل</span>
+                                <Icon name="arrowDown" size={16} />
+                              </>
+                            ) : (
+                              <>
+                                <Icon name="send" size={17} className="flip" />
+                                <span>إرسال السؤال</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    </section>
+
+                    <section className="ai-external" style={{ gridArea: 'external' }}>
+                      <div className="panel-head">
+                        <h3>متابعة بلا حدود خارج التطبيق</h3>
+                      </div>
+                      <p className="panel-note">ينسخ نص المحاضرة وسؤالك تلقائياً ويفتحلك الموقع مباشرة:</p>
+                      <div className="ext-grid">
                         <button
                           type="button"
-                          className="cta primary ai-submit"
-                          onClick={() => handleRunAiAction('custom')}
-                          disabled={
-                            aiExtracting ||
-                            aiGenerating ||
-                            !aiExtractedText ||
-                            remainingQuestions <= 0 ||
-                            !aiCustomQuestion.trim()
-                          }
+                          className="btn"
+                          onClick={() => handleOpenExternalAi('chatgpt')}
+                          disabled={!aiExtractedText}
                         >
-                          {aiGenerating && aiActiveAction === 'custom' ? (
-                            <><span className="spin-icon">◌</span> جارٍ تجهيز الإجابة...</>
-                          ) : remainingQuestions <= 0 ? (
-                            'انتهت أسئلتك الخمسة اليوم — تابع عبر ChatGPT أو Gemini'
-                          ) : (
-                            'إرسال السؤال ✦'
-                          )}
+                          <Icon name="clipboard" size={17} />
+                          <span>متابعة في ChatGPT</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => handleOpenExternalAi('gemini')}
+                          disabled={!aiExtractedText}
+                        >
+                          <Icon name="sparkle" size={17} />
+                          <span>متابعة في Gemini</span>
                         </button>
                       </div>
+                    </section>
 
-                      <div className="ai-block">
-                        <div className="ai-block-head">
-                          <strong>تابع من خارج دفتري</strong>
-                          <span>ننسخ محتوى المحاضرة قبل فتح الخدمة</span>
+                    <section className="ai-output" style={{ gridArea: 'output' }}>
+                      {aiGenerating ? (
+                        <div className="sheet sheet--wait" role="status">
+                          <div className="wait-msg">
+                            <Icon name="sparkle" size={22} className="pulse" />
+                            <span>المساعد الذكي يقرأ الملف ويجهز الرد...</span>
+                          </div>
+                          <div className="lines" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                            <i />
+                            <i />
+                          </div>
                         </div>
-                        <div className="ext-ai-grid">
-                          <button
-                            type="button"
-                            className="btn btn-soft"
-                            onClick={() => handleOpenExternalAi('chatgpt')}
-                            disabled={!aiExtractedText}
-                          >
-                            📋 متابعة في ChatGPT
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-soft"
-                            onClick={() => handleOpenExternalAi('gemini')}
-                            disabled={!aiExtractedText}
-                          >
-                            ✨ متابعة في Gemini
-                          </button>
-                        </div>
-                      </div>
-
-                      {aiGenerating && (
-                        <div className="ai-generating" role="status">
-                          <span className="spin-icon" aria-hidden="true">◌</span>
-                          <span>المساعد يراجع الملف ويجهّز الرد...</span>
-                        </div>
-                      )}
-
-                      {!aiGenerating && aiResponse && (
+                      ) : aiResponse ? (
                         <div
-                          className="ai-result-card no-select"
+                          className="sheet no-select"
                           onCopy={(e) => e.preventDefault()}
                           onCut={(e) => e.preventDefault()}
                           onContextMenu={(e) => e.preventDefault()}
                         >
                           <SecurityWatermark label={subData?.code || 'دفتري'} />
-                          <div className="ai-result-head">
-                            <div>
-                              <strong>ملاحظات المساعد</strong>
-                              <div className="ai-result-badge">
-                                {aiWasCached ? '⚡ جاهز من الدفعة' : '✦ تم التوليد الآن'} · محمي 🔒
-                              </div>
+
+                          <div className="sheet-head">
+                            <div className="sheet-title">
+                              {AI_ACTION_LABELS[aiResultAction] ? <h3>{AI_ACTION_LABELS[aiResultAction]}</h3> : null}
+                              <span className={`status-chip ${aiWasCached ? 'is-ok' : 'is-info'}`}>
+                                {aiWasCached ? 'محفوظ جاهز من الدفعة' : 'تم التوليد الآن'}
+                              </span>
+                              <span className="meta-lock">
+                                <Icon name="lock" size={13} /> محمي
+                              </span>
                             </div>
+
                             {AI_ACTION_LABELS[aiResultAction] && (
-                              <button type="button" className="btn btn-done" onClick={handleSaveAiResult}>
-                                حفظ في التنزيلات 💾
+                              <button type="button" className="btn ok" onClick={handleSaveAiResult}>
+                                <Icon name="bookmark" size={16} />
+                                <span>حفظ في التنزيلات</span>
                               </button>
                             )}
                           </div>
-                          <FormattedAiContent content={aiResponse} />
+                          <div className="sheet-body">
+                            <FormattedAiContent content={aiResponse} />
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="output-idle">
+                          <span className="empty-ico">
+                            <Icon name="sparkle" size={26} />
+                          </span>
+                          <p className="empty-title">النتيجة ستظهر هنا</p>
+                          <p className="empty-desc">
+                            اختر أحد الأوامر الجاهزة أو اكتب سؤالك، وسيقرأ المساعد الملف ويجهز لك الرد.
+                          </p>
                         </div>
                       )}
-                    </>
-                  )}
-                </div>
-              </div>
-            </section>
-          )}
+                    </section>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
 
-          <footer className="copyright-footer">
+          <footer className="colophon">
             جميع حقوق الطبع والنشر محفوظة © <strong>مهندس/ أحمد حسين علي</strong>
           </footer>
         </main>
 
-        <nav className="bottom-nav" aria-label="التنقل الرئيسي">
-          <button
-            type="button"
-            className={`nav-btn ${activeTab === 'drive' ? 'active' : ''}`}
-            onClick={() => setActiveTab('drive')}
-            aria-current={activeTab === 'drive' ? 'page' : undefined}
-          >
-            <span className="nav-icon" aria-hidden="true">☁️</span>
-            <span className="nav-label">المواد</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-btn ${activeTab === 'downloads' ? 'active' : ''}`}
-            onClick={() => setActiveTab('downloads')}
-            aria-current={activeTab === 'downloads' ? 'page' : undefined}
-          >
-            <span className="nav-icon" aria-hidden="true">📥</span>
-            <span className="nav-label">التنزيلات</span>
-            {savedFiles.length > 0 && <span className="nav-count">{savedFiles.length}</span>}
-          </button>
-          <button
-            type="button"
-            className={`nav-btn ${activeTab === 'library' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveTab('library');
-              if (isSubscribed && libraryStack[libraryStack.length - 1]?.items?.length === 0) {
-                const target = libraryStack[libraryStack.length - 1] || { name: 'المكتبة', path: 'pdfs' };
-                loadLibraryFolder({ name: target.name, path: target.path }, false, false);
-              }
-            }}
-            aria-current={activeTab === 'library' ? 'page' : undefined}
-          >
-            <span className="nav-icon" aria-hidden="true">📚</span>
-            <span className="nav-label">المكتبة</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-btn ${activeTab === 'videos' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveTab('videos');
-              if (isSubscribed && videosStack[videosStack.length - 1]?.items?.length === 0) {
-                const target = videosStack[videosStack.length - 1] || { name: 'الفيديوهات', path: 'pdfs' };
-                loadVideosFolder({ name: target.name, path: target.path }, false, false);
-              }
-            }}
-            aria-current={activeTab === 'videos' ? 'page' : undefined}
-          >
-            <span className="nav-icon" aria-hidden="true">🎬</span>
-            <span className="nav-label">فيديوهات</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-btn ${activeTab === 'ai' ? 'active' : ''}`}
-            onClick={() => setActiveTab('ai')}
-            aria-current={activeTab === 'ai' ? 'page' : undefined}
-          >
-            <span className="nav-icon" aria-hidden="true">✦</span>
-            <span className="nav-label">المساعد الذكي</span>
-          </button>
+        <nav className="dock" aria-label="التنقل الرئيسي">
+          <div className="dock-track">
+            <span
+              className="dock-ind"
+              style={{ transform: `translateX(${navIndex * -100}%)` }}
+              aria-hidden="true"
+            />
+            {NAV_TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={`dock-btn ${activeTab === t.id ? 'active' : ''}`}
+                onClick={() => handleNavClick(t.id)}
+                aria-current={activeTab === t.id ? 'page' : undefined}
+              >
+                <span className="dock-icon">
+                  <Icon name={t.icon} size={22} />
+                  {t.id === 'downloads' && savedFiles.length > 0 && (
+                    <span className="dock-badge">{formatArNum(savedFiles.length)}</span>
+                  )}
+                </span>
+                <span className="dock-label">{t.label}</span>
+              </button>
+            ))}
+          </div>
         </nav>
       </div>
     </>
