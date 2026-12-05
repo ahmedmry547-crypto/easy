@@ -1742,7 +1742,112 @@ export default function Home() {
   const [stack, setStack] = useState([{ name: 'الرئيسية', children: [] }]);
   const [dark, setDark] = useState(true);
   const [showGuideModal, setShowGuideModal] = useState(false);
+  const getTodayStr = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
 
+  const [dailyStudySec, setDailyStudySec] = useState(0);
+  const [studyDate, setStudyDate] = useState(getTodayStr);
+  const [timerRunning, setTimerRunning] = useState(true);
+  const [pomoMode, setPomoMode] = useState('off');
+  const [pomoSecLeft, setPomoSecLeft] = useState(25 * 60);
+  const [pomoDoneCount, setPomoDoneCount] = useState(0);
+
+  const playGentleChime = () => {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.18);
+      gain.gain.setValueAtTime(0.12, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.65);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.65);
+    } catch (_) { }
+  };
+
+  useEffect(() => {
+    try {
+      const today = getTodayStr();
+      const raw = localStorage.getItem('daftary_study_timer_v1');
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved && saved.date === today) {
+          setDailyStudySec(Number(saved.seconds) || 0);
+          setPomoDoneCount(Number(saved.pomodoros) || 0);
+        } else {
+          localStorage.setItem(
+            'daftary_study_timer_v1',
+            JSON.stringify({ date: today, seconds: 0, pomodoros: 0 })
+          );
+        }
+      }
+    } catch (_) { }
+  }, []);
+
+  useEffect(() => {
+    if (!timerRunning) return;
+    const id = setInterval(() => {
+      const today = getTodayStr();
+      if (today !== studyDate) {
+        setStudyDate(today);
+        setDailyStudySec(1);
+        setPomoDoneCount(0);
+        try {
+          localStorage.setItem(
+            'daftary_study_timer_v1',
+            JSON.stringify({ date: today, seconds: 1, pomodoros: 0 })
+          );
+        } catch (_) { }
+        return;
+      }
+
+      if (pomoMode !== 'break') {
+        setDailyStudySec((prev) => {
+          const next = prev + 1;
+          try {
+            localStorage.setItem(
+              'daftary_study_timer_v1',
+              JSON.stringify({ date: today, seconds: next, pomodoros: pomoDoneCount })
+            );
+          } catch (_) { }
+          return next;
+        });
+      }
+
+      if (pomoMode === 'focus' || pomoMode === 'break') {
+        setPomoSecLeft((prev) => {
+          if (prev <= 1) {
+            playGentleChime();
+            if (pomoMode === 'focus') {
+              const nextCount = pomoDoneCount + 1;
+              setPomoDoneCount(nextCount);
+              setPomoMode('break');
+              try {
+                showToast('🎉 عاش! خلّصت 25 دقيقة تركيز، خد 5 دقايق راحة', 'ok');
+              } catch (_) { }
+              return 5 * 60;
+            } else {
+              setPomoMode('focus');
+              try {
+                showToast('⏰ الراحة خلصت! يلا نبدأ جلسة تركيز 25 دقيقة جديدة', 'ok');
+              } catch (_) { }
+              return 25 * 60;
+            }
+          }
+          return prev - 1;
+        });
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [timerRunning, studyDate, pomoMode, pomoDoneCount]);
   useEffect(() => {
     try {
       if (!localStorage.getItem('daftary_guide_seen_v1')) {
@@ -6160,7 +6265,166 @@ export default function Home() {
             </div>
           </div>
         </header>
+        <div
+          dir="rtl"
+          style={{
+            maxWidth: '1120px',
+            margin: '10px auto 0',
+            padding: '0 14px',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              padding: '9px 14px',
+              borderRadius: '14px',
+              background: dark ? 'rgba(15, 23, 42, 0.78)' : '#ffffff',
+              border: dark ? '1px solid rgba(148, 163, 184, 0.18)' : '1px solid #e2e8f0',
+              fontSize: '13px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span
+                style={{
+                  width: '9px',
+                  height: '9px',
+                  borderRadius: '50%',
+                  backgroundColor: timerRunning ? '#22c55e' : '#f59e0b',
+                  display: 'inline-block',
+                }}
+              />
+              <span style={{ opacity: 0.85 }}>مذاكرة اليوم:</span>
+              <strong style={{ fontFamily: 'monospace', fontSize: '14px', direction: 'ltr' }}>
+                {`${String(Math.floor(dailyStudySec / 3600)).padStart(2, '0')}h ${String(
+                  Math.floor((dailyStudySec % 3600) / 60)
+                ).padStart(2, '0')}m ${String(dailyStudySec % 60).padStart(2, '0')}s`}
+              </strong>
+              <button
+                type="button"
+                onClick={() => setTimerRunning((r) => !r)}
+                style={{
+                  padding: '3px 10px',
+                  borderRadius: '8px',
+                  border: dark ? '1px solid rgba(148, 163, 184, 0.25)' : '1px solid #cbd5e1',
+                  background: 'transparent',
+                  color: 'inherit',
+                  fontSize: '12px',
+                  cursor: 'pointer',
+                }}
+              >
+                {timerRunning ? 'إيقاف مؤقت' : 'استئناف'}
+              </button>
+            </div>
 
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              {pomoMode === 'off' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPomoMode('focus');
+                    setPomoSecLeft(25 * 60);
+                    setTimerRunning(true);
+                  }}
+                  style={{
+                    padding: '5px 12px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                    color: '#ffffff',
+                    fontWeight: 600,
+                    fontSize: '12.5px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  ⏱️ جلسة تركيز 25/5
+                </button>
+              ) : (
+                <>
+                  <span
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '9px',
+                      background:
+                        pomoMode === 'focus'
+                          ? 'rgba(37, 99, 235, 0.16)'
+                          : 'rgba(16, 185, 129, 0.16)',
+                      color: pomoMode === 'focus' ? '#60a5fa' : '#34d399',
+                      fontWeight: 700,
+                      fontSize: '12.5px',
+                    }}
+                  >
+                    {pomoMode === 'focus' ? '🔥 تركيز: ' : '☕ راحة: '}
+                    <span style={{ fontFamily: 'monospace', direction: 'ltr' }}>
+                      {`${String(Math.floor(pomoSecLeft / 60)).padStart(2, '0')}:${String(
+                        pomoSecLeft % 60
+                      ).padStart(2, '0')}`}
+                    </span>
+                  </span>
+
+                  {pomoMode === 'break' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPomoMode('focus');
+                        setPomoSecLeft(25 * 60);
+                      }}
+                      style={{
+                        padding: '4px 9px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        background: '#2563eb',
+                        color: '#fff',
+                        fontSize: '12px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ابدأ تركيز
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPomoMode('off');
+                      setPomoSecLeft(25 * 60);
+                    }}
+                    style={{
+                      padding: '4px 9px',
+                      borderRadius: '8px',
+                      border: dark ? '1px solid rgba(148, 163, 184, 0.25)' : '1px solid #cbd5e1',
+                      background: 'transparent',
+                      color: 'inherit',
+                      fontSize: '12px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    إنهاء
+                  </button>
+                </>
+              )}
+
+              {pomoDoneCount > 0 && (
+                <span
+                  title="جلسات التركيز المكتملة اليوم"
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    padding: '3px 8px',
+                    borderRadius: '8px',
+                    background: 'rgba(234, 179, 8, 0.16)',
+                    color: '#facc15',
+                  }}
+                >
+                  🏆 {pomoDoneCount}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
         {showGuideModal && (
           <div
             onClick={() => setShowGuideModal(false)}
