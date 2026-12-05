@@ -1741,6 +1741,16 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState('drive');
   const [stack, setStack] = useState([{ name: 'الرئيسية', children: [] }]);
   const [dark, setDark] = useState(true);
+  const [showGuideModal, setShowGuideModal] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (!localStorage.getItem('daftary_guide_seen_v1')) {
+        setShowGuideModal(true);
+        localStorage.setItem('daftary_guide_seen_v1', '1');
+      }
+    } catch (_) { }
+  }, []);
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState('all');
 
@@ -6116,6 +6126,16 @@ export default function Home() {
               <button
                 type="button"
                 className="icon-btn"
+                onClick={() => setShowGuideModal(true)}
+                aria-label="دليل الاستخدام"
+                title="إزاي تستخدم دفتري؟"
+                style={{ fontWeight: 700, fontSize: '15px' }}
+              >
+                ؟
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
                 onClick={() => {
                   if (!isSubscribed) {
                     showToast('هذه الميزة متاحة للمشتركين فقط', 'warn');
@@ -6140,6 +6160,103 @@ export default function Home() {
             </div>
           </div>
         </header>
+
+        {showGuideModal && (
+          <div
+            onClick={() => setShowGuideModal(false)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(2, 6, 23, 0.78)',
+              backdropFilter: 'blur(6px)',
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              dir="rtl"
+              style={{
+                width: '100%',
+                maxWidth: '430px',
+                background: dark ? '#0f172a' : '#ffffff',
+                color: dark ? '#f8fafc' : '#0f172a',
+                border: dark ? '1px solid rgba(148, 163, 184, 0.2)' : '1px solid #e2e8f0',
+                borderRadius: '20px',
+                padding: '22px',
+                boxShadow: '0 20px 45px rgba(0, 0, 0, 0.45)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+                <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>
+                  دليلك السريع في دفتري ✨
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowGuideModal(false)}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'inherit',
+                    fontSize: '20px',
+                    cursor: 'pointer',
+                    padding: '4px 8px',
+                  }}
+                  aria-label="إغلاق"
+                >
+                  ×
+                </button>
+              </div>
+
+              <p style={{ margin: '0 0 14px', fontSize: '13.5px', opacity: 0.85, lineHeight: 1.6 }}>
+                كل أدوات المذاكرة متجمعة في مكان واحد عشان توفر وقتك:
+              </p>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '18px' }}>
+                <div style={{ padding: '10px 12px', borderRadius: '12px', background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc' }}>
+                  <strong style={{ display: 'block', fontSize: '14px', marginBottom: '3px' }}>1. المواد والمحاضرات 📚</strong>
+                  <span style={{ fontSize: '12.5px', opacity: 0.85 }}>تصفح ملفات الـ PDF وفيديوهات الشرح لكل مادة بالترتيب.</span>
+                </div>
+
+                <div style={{ padding: '10px 12px', borderRadius: '12px', background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc' }}>
+                  <strong style={{ display: 'block', fontSize: '14px', marginBottom: '3px' }}>2. المساعد الذكي للملفات 🤖</strong>
+                  <span style={{ fontSize: '12.5px', opacity: 0.85 }}>لخّص المحاضرة، اطلب شرح مبسط، أو اسأل عن أي جزئية جوه الملف.</span>
+                </div>
+
+                <div style={{ padding: '10px 12px', borderRadius: '12px', background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc' }}>
+                  <strong style={{ display: 'block', fontSize: '14px', marginBottom: '3px' }}>3. كويز سريع وامتحان متوقع 📝</strong>
+                  <span style={{ fontSize: '12.5px', opacity: 0.85 }}>اختبر نفسك بأسئلة على نمط الامتحان مع نموذج الإجابة.</span>
+                </div>
+
+                <div style={{ padding: '10px 12px', borderRadius: '12px', background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc' }}>
+                  <strong style={{ display: 'block', fontSize: '14px', marginBottom: '3px' }}>4. الحفظ والمراجعة أوفلاين 📥</strong>
+                  <span style={{ fontSize: '12.5px', opacity: 0.85 }}>احفظ الملخصات والمحاضرات في التنزيلات وارجعلها في أي وقت.</span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowGuideModal(false)}
+                style={{
+                  width: '100%',
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  fontSize: '14px',
+                  cursor: 'pointer',
+                }}
+              >
+                تمام، يلا نبدأ المذاكرة
+              </button>
+            </div>
+          </div>
+        )}
 
         <main className="shell">
           {renderCover()}
