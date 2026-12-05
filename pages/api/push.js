@@ -8,7 +8,7 @@ const PRIVATE_KEY =
     'hgAVA1YgfNnwOPJewCaroKTbme-JhnEZpFTTCyN1k6g';
 const APPS_SCRIPT_URL =
     process.env.APPS_SCRIPT_PUSH_URL ||
-    'https://script.google.com/macros/s/AKfycbz-MkkwjA6TaypH_roBHoCr5e8cO0gvX7yRDxLIj-fKFSD9udjniBTRZ2VxSLHvWkYp3w/exec';
+    'https://script.google.com/macros/s/AKfycbxCgKdG3KYUT0XJ_iSq44sR9n-mrwAljzhDa650EMXSalRcEXIjSmMgKHFaFqPGmT-XIg/exec';
 const CRON_SECRET = process.env.PUSH_CRON_SECRET || 'daftary_push_2026';
 
 webpush.setVapidDetails('mailto:daftary.study@gmail.com', PUBLIC_KEY, PRIVATE_KEY);
