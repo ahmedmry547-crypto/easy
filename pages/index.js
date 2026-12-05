@@ -3298,8 +3298,7 @@ export default function Home() {
     const rootChildren = rootNode?.children || [];
     let totalFiles = 0;
     let doneFiles = 0;
-    const unstartedSubjects = [];
-    const inProgressSubjects = [];
+    const subjectMap = new Map();
 
     const isNonSubjectFolder = (name = '') =>
       /ملفات الكلية|شئون|شؤون|جداول|أكواد|اكواد|مقررات|خطة|study\s*plan/i.test(name);
@@ -3325,20 +3324,29 @@ export default function Home() {
       totalFiles += files.length;
       doneFiles += done;
 
-      const entry = {
-        id: subFolder.id || `${levelName}-${subFolder.name}`,
-        name: subFolder.name,
-        levelName,
-        total: files.length,
-        done,
-        remaining,
-        subjectsContainerPath,
-      };
+      const subjectPath = [...subjectsContainerPath, subFolder];
+      const key = subFolder.name.trim().toLowerCase();
+      const existing = subjectMap.get(key);
 
-      if (done === 0) {
-        unstartedSubjects.push(entry);
-      } else if (remaining > 0) {
-        inProgressSubjects.push(entry);
+      if (existing) {
+        existing.total += files.length;
+        existing.done += done;
+        existing.remaining += remaining;
+        if (remaining > 0 && existing.primaryRemaining === 0) {
+          existing.subjectPath = subjectPath;
+          existing.primaryRemaining = remaining;
+        }
+      } else {
+        subjectMap.set(key, {
+          id: subFolder.id || `${levelName}-${key}`,
+          name: subFolder.name.trim(),
+          levelName,
+          total: files.length,
+          done,
+          remaining,
+          subjectPath,
+          primaryRemaining: remaining,
+        });
       }
     };
 
@@ -3379,6 +3387,20 @@ export default function Home() {
       }
     }
 
+    const unstartedSubjects = [];
+    const inProgressSubjects = [];
+    const completedSubjects = [];
+
+    subjectMap.forEach((entry) => {
+      if (entry.done === 0) {
+        unstartedSubjects.push(entry);
+      } else if (entry.remaining > 0) {
+        inProgressSubjects.push(entry);
+      } else {
+        completedSubjects.push(entry);
+      }
+    });
+
     const minsToday = Math.floor(dailyStudySec / 60);
     const items = [];
     const levelLabel = selectedLevel === '1' ? 'Level 1' : 'Level 2';
@@ -3399,36 +3421,38 @@ export default function Home() {
       });
     }
 
-    unstartedSubjects.forEach((sub) => {
-      items.push({
-        id: `unstarted-${sub.id}`,
-        type: 'task',
-        title: `مادة «${sub.name}» لسه ما ذاكرتهاش ⚠️`,
-        body: `لسه ما خلّصتش فيها ولا محاضرة (فيها ${formatArNum(sub.total)} ملفات). ادخل على مجلدات المواد واختارها عشان تخلصها!`,
-        levelName: sub.levelName,
-        subjectsContainerPath: sub.subjectsContainerPath,
-      });
-    });
-
     inProgressSubjects.forEach((sub) => {
       items.push({
         id: `progress-${sub.id}`,
         type: 'task',
         title: `كمّل مادة «${sub.name}» 📚`,
-        body: `ذاكرت ${formatArNum(sub.done)} من ${formatArNum(sub.total)} ملف في المادة دي، ولسه عليك ${formatArNum(sub.remaining)} ملفات.`,
-        levelName: sub.levelName,
-        subjectsContainerPath: sub.subjectsContainerPath,
+        body: `أنت ذاكرت ${formatArNum(sub.done)} من ${formatArNum(sub.total)} ملف في المادة دي، ولسه عليك ${formatArNum(sub.remaining)} ملف.`,
+        btnLabel: `كمّل محاضرات «${sub.name}» ←`,
+        subjectPath: sub.subjectPath,
       });
     });
 
-    if (totalFiles > 0 && unstartedSubjects.length === 0 && inProgressSubjects.length === 0) {
+    unstartedSubjects.forEach((sub) => {
       items.push({
-        id: 'all-done',
-        type: 'status',
-        title: `بطل ${levelLabel} 🏆`,
-        body: 'أنت مخلّص كل مواد الترم المتاحة حالياً! راجع بالكويز السريع عشان تثبّت المعلومات.',
+        id: `unstarted-${sub.id}`,
+        type: 'task',
+        title: `مادة «${sub.name}» لسه ما ذاكرتهاش ⚠️`,
+        body: `لسه ما خلّصتش فيها ولا محاضرة (فيها ${formatArNum(sub.total)} ملفات). ادخل على ملفاتها وابدأ فيها!`,
+        btnLabel: `ادخل على محاضرات «${sub.name}» ←`,
+        subjectPath: sub.subjectPath,
       });
-    }
+    });
+
+    completedSubjects.forEach((sub) => {
+      items.push({
+        id: `completed-${sub.id}`,
+        type: 'done',
+        title: `تم إنجاز مادة «${sub.name}» بالكامل ✅`,
+        body: `عاش! خلّصت كل ملفات المادة (${formatArNum(sub.total)} من ${formatArNum(sub.total)} ملف).`,
+        btnLabel: `مراجعة ملفات «${sub.name}» ←`,
+        subjectPath: sub.subjectPath,
+      });
+    });
 
     return {
       totalFiles,
@@ -3436,6 +3460,7 @@ export default function Home() {
       minsToday,
       unstartedSubjects,
       inProgressSubjects,
+      completedSubjects,
       items,
     };
   }, [stack, completedIds, dailyStudySec, pomoDoneCount, selectedLevel]);
@@ -6883,12 +6908,12 @@ export default function Home() {
                   >
                     <strong style={{ display: 'block', fontSize: '14px', marginBottom: '4px' }}>{n.title}</strong>
                     <p style={{ margin: 0, fontSize: '12.5px', opacity: 0.88, lineHeight: 1.55 }}>{n.body}</p>
-                    {n.subjectsContainerPath && (
+                    {n.subjectPath && (
                       <button
                         type="button"
                         onClick={() => {
                           setShowNotifPanel(false);
-                          setStack(n.subjectsContainerPath);
+                          setStack(n.subjectPath);
                           setSearch('');
                           setFilterType('all');
                         }}
@@ -6897,14 +6922,17 @@ export default function Home() {
                           padding: '6px 12px',
                           borderRadius: '9px',
                           border: 'none',
-                          background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                          background:
+                            n.type === 'done'
+                              ? 'linear-gradient(135deg, #16a34a, #15803d)'
+                              : 'linear-gradient(135deg, #2563eb, #1d4ed8)',
                           color: '#ffffff',
                           fontSize: '12px',
                           fontWeight: 700,
                           cursor: 'pointer',
                         }}
                       >
-                        ادخل على مواد {n.levelName} واختار المادة ←
+                        {n.btnLabel || 'ادخل على محاضرات المادة ←'}
                       </button>
                     )}
 
