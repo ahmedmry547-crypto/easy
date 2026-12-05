@@ -3450,68 +3450,70 @@ export default function Home() {
     </section>
   );
 
-  // ---------- غلاف الدفتر: لوحة النظرة السريعة ----------
-  const compactCover = activeTab !== 'drive';
+  // ---------- شريط حالة الاشتراك المختصر + مساحة الميزات الجانبية ----------
   const renderCover = () => {
-    const copy = COVER_COPY[coverState];
-    const statusWord =
-      coverState === 'active' || coverState === 'offline' ? 'فعّال' : coverState === 'expired' ? 'منتهي' : 'غير مفعّل';
+    if (!isSubscribed) return null;
     return (
-      <section className={`cover cover--${coverState} ${compactCover ? 'compact' : ''}`} aria-label="ملخص حسابك">
-        <span className="cover-spine" aria-hidden="true" />
-        <div className="cover-copy">
-          <h2 className="cover-title">{copy.title}</h2>
-          {!compactCover && <p className="cover-sub">{copy.sub}</p>}
-        </div>
-
-        <div className="label">
-          <div className="field" style={{ '--i': 0 }}>
-            <span className="field-k">الاشتراك</span>
-            <span className="field-leader" />
-            <span className={`field-v v-${coverState}`}>{statusWord}</span>
-          </div>
-
-          {isSubscribed ? (
-            <div className="field" style={{ '--i': 1 }}>
-              <span className="field-k">المتبقي</span>
-              <span className="field-leader" />
-              <span className="field-v">{arDays(daysLeft)}</span>
-            </div>
-          ) : isExpiredSub && subData?.expiresAt ? (
-            <div className="field" style={{ '--i': 1 }}>
-              <span className="field-k">انتهى في</span>
-              <span className="field-leader" />
-              <span className="field-v">{formatArDate(subData.expiresAt)}</span>
-            </div>
-          ) : null}
-
-          <button
-            type="button"
-            className="field is-link"
-            style={{ '--i': 2 }}
-            onClick={() => setActiveTab('downloads')}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '12px',
+          flexWrap: 'wrap',
+          marginBottom: '6px',
+        }}
+      >
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '7px 14px',
+            borderRadius: '12px',
+            background: 'var(--sheet)',
+            border: '1px solid var(--line-strong)',
+            boxShadow: 'var(--shadow)',
+            fontSize: '13.5px',
+            fontWeight: 600,
+            color: 'var(--ink)',
+          }}
+        >
+          <span
+            style={{
+              width: '8px',
+              height: '8px',
+              borderRadius: '50%',
+              background: isOfflineMode ? 'var(--amber)' : 'var(--green)',
+              flexShrink: 0,
+            }}
+          />
+          <span>{isOfflineMode ? 'أوفلاين • اشتراكك فعّال' : 'اشتراكك فعّال'}</span>
+          <span
+            style={{
+              fontSize: '12px',
+              padding: '2px 8px',
+              borderRadius: '999px',
+              background: 'var(--green-soft)',
+              color: 'var(--green)',
+              fontWeight: 600,
+            }}
           >
-            <span className="field-k">ملفات محفوظة</span>
-            <span className="field-leader" />
-            <span className="field-v">{formatArNum(savedFiles.length)}</span>
-          </button>
-
-          {isSubscribed && (
-            <button
-              type="button"
-              className="field is-link"
-              style={{ '--i': 3 }}
-              onClick={() => setActiveTab('ai')}
-            >
-              <span className="field-k">أسئلة اليوم</span>
-              <span className="field-leader" />
-              <span className="field-v">
-                {formatArNum(remainingQuestions)} من {formatArNum(DAILY_AI_LIMIT)}
-              </span>
-            </button>
-          )}
+            متبقي {arDays(daysLeft)}
+          </span>
         </div>
-      </section>
+
+        {/* مساحة فاضية على الجنب لإضافة الميزات الجديدة (زي تايمر المذاكرة) */}
+        <div
+          id="top-widgets-slot"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            flexWrap: 'wrap',
+          }}
+        />
+      </div>
     );
   };
 
