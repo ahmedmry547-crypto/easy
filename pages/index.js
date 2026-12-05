@@ -1690,7 +1690,7 @@ function TypedAiContent({ content }) {
       return;
     }
     setShownLen(0);
-    const step = Math.max(16, Math.ceil(content.length / 90));
+    const step = Math.max(4, Math.ceil(content.length / 240));
     const timer = setInterval(() => {
       setShownLen((prev) => {
         if (prev + step >= content.length) {
@@ -1699,7 +1699,7 @@ function TypedAiContent({ content }) {
         }
         return prev + step;
       });
-    }, 16);
+    }, 20);
     return () => clearInterval(timer);
   }, [content]);
 
