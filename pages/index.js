@@ -2927,72 +2927,28 @@ export default function Home() {
         optimizedText = `${headPart}\n...\n${midPart}\n...\n${tailPart}`;
       }
 
-      const lecKey = aiSelectedLecture?.id || aiSelectedLecture?.name || 'lec';
-      const localCacheKey = `daftary_ai_v1_${action}_${lecKey}_${optimizedText.slice(0, 120)}`;
-
-      if (action !== 'custom') {
-        try {
-          const cachedLocal = localStorage.getItem(localCacheKey);
-          if (cachedLocal) {
-            setAiResponse(cachedLocal);
-            setAiResultAction(action);
-            setAiWasCached(true);
-            setAiGenerating(false);
-            return;
-          }
-        } catch (_) { }
-      }
-
-      const res = await fetch('/api/ai-stream', {
+      const res = await fetch(AI_SCRIPT_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
           action,
-          lectureName: aiSelectedLecture?.name || 'محاضرة',
+          lectureId: aiSelectedLecture.id || aiSelectedLecture.name,
+          lectureName: aiSelectedLecture.name,
           text: optimizedText,
-          question: aiCustomQuestion.trim(),
+          question: action === 'custom' ? aiCustomQuestion.trim() : '',
+          concise: true,
         }),
       });
-
-      if (!res.ok || !res.body) {
-        let errMsg = 'تعذر الحصول على رد سريع، حاول مرة أخرى';
-        try {
-          const errJson = await res.json();
-          if (errJson?.error) errMsg = errJson.error;
-        } catch (_) { }
-        throw new Error(errMsg);
+      const data = await res.json();
+      if (!data.ok || !data.result) {
+        throw new Error(data.error || 'حدث خطأ أثناء الاتصال بالذكاء الاصطناعي');
       }
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let fullText = '';
-      let gotFirstChunk = false;
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
-        if (chunk) {
-          fullText += chunk;
-          if (!gotFirstChunk) {
-            gotFirstChunk = true;
-            setAiGenerating(false);
-            setAiResultAction(action);
-          }
-          setAiResponse(fullText);
-        }
-      }
-
-      if (!fullText.trim()) {
-        throw new Error('لم يصل رد من المساعد، حاول مرة أخرى');
-      }
-
-      if (action === 'custom' && typeof setAiUsedToday === 'function') {
-        setAiUsedToday((prev) => prev + 1);
-      } else {
-        try {
-          localStorage.setItem(localCacheKey, fullText);
-        } catch (_) { }
+      setAiResponse(data.result);
+      setAiResultAction(action);
+      setAiWasCached(Boolean(data.cached));
+      if (action === 'custom') {
+        incrementDailyUsage();
       }
     } catch (err) {
       showToast(err.message || 'تعذر الحصول على رد، جرب المتابعة مع ChatGPT أو Gemini', 'warn');
@@ -7097,7 +7053,7 @@ export default function Home() {
                             )}
                           </div>
                           <div className="sheet-body">
-                            <FormattedAiContent content={aiResponse} />
+                            <TypedAiContent content={aiResponse} />
                           </div>
                         </div>
                       ) : (
