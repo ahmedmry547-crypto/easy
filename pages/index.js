@@ -1742,6 +1742,214 @@ export default function Home() {
   const [stack, setStack] = useState([{ name: 'الرئيسية', children: [] }]);
   const [dark, setDark] = useState(true);
   const [showGuideModal, setShowGuideModal] = useState(false);
+  const [showLeaderboardModal, setShowLeaderboardModal] = useState(false);
+  const [leaderboardList, setLeaderboardList] = useState([]);
+  const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
+  const [studentDisplayName, setStudentDisplayName] = useState('');
+  const [savingRank, setSavingRank] = useState(false);
+
+  const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+  const [feedbackType, setFeedbackType] = useState('suggestion');
+  const [feedbackText, setFeedbackText] = useState('');
+  const [sendingFeedback, setSendingFeedback] = useState(false);
+  const [publicReviews, setPublicReviews] = useState([]);
+  const [loadingReviews, setLoadingReviews] = useState(false);
+  const [adminKeyInput, setAdminKeyInput] = useState('');
+  const [adminKeySaved, setAdminKeySaved] = useState('');
+  const [showAdminUnlock, setShowAdminUnlock] = useState(false);
+  const [showFeedbackNudge, setShowFeedbackNudge] = useState(false);
+  const feedbackNudgeShownRef = useRef(false);
+
+  useEffect(() => {
+    try {
+      const savedName = localStorage.getItem('daftary_student_name_v1');
+      if (savedName) setStudentDisplayName(savedName);
+      const savedAdmin = localStorage.getItem('daftary_admin_key_v1');
+      if (savedAdmin) setAdminKeySaved(savedAdmin);
+    } catch (_) {}
+  }, []);
+
+  useEffect(() => {
+    if (!showFeedbackNudge) return;
+    const t = setTimeout(() => setShowFeedbackNudge(false), 7500);
+    return () => clearTimeout(t);
+  }, [showFeedbackNudge]);
+
+  const getTotalStudyMinutesAllTime = () => {
+    try {
+      const todayMins = Math.floor((Number(dailyStudySec) || 0) / 60);
+      const prevBase = Number(localStorage.getItem('daftary_lb_prev_mins_v1') || '0');
+      const lastDate = localStorage.getItem('daftary_lb_last_date_v1') || '';
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const monthKey = todayKey.slice(0, 7);
+      const savedMonth = localStorage.getItem('daftary_lb_month_v1') || '';
+
+      if (savedMonth !== monthKey) {
+        localStorage.setItem('daftary_lb_month_v1', monthKey);
+        localStorage.setItem('daftary_lb_prev_mins_v1', '0');
+        localStorage.setItem('daftary_lb_last_date_v1', todayKey);
+        localStorage.setItem('daftary_lb_today_mins_v1', String(todayMins));
+        return todayMins;
+      }
+
+      if (lastDate && lastDate !== todayKey) {
+        const prevToday = Number(localStorage.getItem('daftary_lb_today_mins_v1') || '0');
+        const nextBase = prevBase + prevToday;
+        localStorage.setItem('daftary_lb_prev_mins_v1', String(nextBase));
+        localStorage.setItem('daftary_lb_last_date_v1', todayKey);
+        localStorage.setItem('daftary_lb_today_mins_v1', String(todayMins));
+        return nextBase + todayMins;
+      }
+
+      localStorage.setItem('daftary_lb_last_date_v1', todayKey);
+      localStorage.setItem('daftary_lb_today_mins_v1', String(todayMins));
+      return prevBase + todayMins;
+    } catch (_) {
+      return Math.floor((Number(dailyStudySec) || 0) / 60);
+    }
+  };
+
+  const fetchLeaderboard = async () => {
+    setLoadingLeaderboard(true);
+    try {
+      const r = await fetch('/api/community?action=leaderboard');
+      const d = await r.json();
+      if (d && Array.isArray(d.top)) setLeaderboardList(d.top);
+    } catch (_) {}
+    setLoadingLeaderboard(false);
+  };
+
+  const fetchReviews = async (overrideKey) => {
+    setLoadingReviews(true);
+    try {
+      const key = overrideKey !== undefined ? overrideKey : adminKeySaved;
+      const q = key ? `&adminKey=${encodeURIComponent(key)}` : '';
+      const r = await fetch(`/api/community?action=feedback${q}`);
+      const d = await r.json();
+      if (d && Array.isArray(d.items)) {
+        setPublicReviews(d.items);
+        if (key && !d.isAdmin) {
+          showToast('رمز الإدارة غير صحيح', 'warn');
+          setAdminKeySaved('');
+          localStorage.removeItem('daftary_admin_key_v1');
+        }
+      }
+    } catch (_) {}
+    setLoadingReviews(false);
+  };
+
+  const syncMyLeaderboardRank = async (explicitName, silent = false) => {
+    const id = deviceId || localStorage.getItem(DEVICE_STORAGE_KEY) || '';
+    if (!id) return;
+    const cleanName = String(explicitName ?? studentDisplayName ?? '').trim() || 'طالب دفتري';
+    const mins = getTotalStudyMinutesAllTime();
+    const done = Object.keys(completedIds || {}).length;
+    if (!silent) setSavingRank(true);
+    try {
+      localStorage.setItem('daftary_student_name_v1', cleanName);
+      const r = await fetch('/api/community', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'sync_leaderboard',
+          id,
+          name: cleanName,
+          level: typeof selectedLevel !== 'undefined' ? selectedLevel : '1',
+          mins,
+          done,
+        }),
+      });
+      const d = await r.json();
+      if (d && Array.isArray(d.top)) setLeaderboardList(d.top);
+      if (!silent) showToast('🏆 تم تحديث ترتيبك في لوحة الشرف!', 'ok');
+    } catch (_) {
+      if (!silent) showToast('تعذر الاتصال بلوحة الشرف حالياً', 'warn');
+    }
+    if (!silent) setSavingRank(false);
+  };
+
+  const handleDeleteLeaderboardRow = async (targetId) => {
+    if (!adminKeySaved || !targetId) return;
+    try {
+      const r = await fetch('/api/community', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'delete_leaderboard',
+          adminKey: adminKeySaved,
+          targetId,
+        }),
+      });
+      const d = await r.json();
+      if (d && d.ok && Array.isArray(d.top)) {
+        setLeaderboardList(d.top);
+        showToast('🗑️ تم حذف الاسم من لوحة الشرف', 'ok');
+      }
+    } catch (_) {}
+  };
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const savedName = localStorage.getItem('daftary_student_name_v1');
+      if (savedName && dailyStudySec >= 120) {
+        syncMyLeaderboardRank(savedName, true);
+      }
+    }, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [dailyStudySec, completedIds, deviceId]);
+
+  const handleSubmitFeedback = async () => {
+    const msg = feedbackText.trim();
+    if (!msg) {
+      showToast('اكتب اقتراحك أو رأيك الأول 💬', 'warn');
+      return;
+    }
+    setSendingFeedback(true);
+    try {
+      const cleanName = studentDisplayName.trim() || 'طالب دفتري';
+      if (studentDisplayName.trim()) {
+        localStorage.setItem('daftary_student_name_v1', cleanName);
+      }
+      await fetch('/api/community', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'submit_feedback',
+          type: feedbackType,
+          name: cleanName,
+          level: typeof selectedLevel !== 'undefined' ? selectedLevel : '1',
+          message: msg,
+        }),
+      });
+      setFeedbackText('');
+      showToast('❤️ شكراً يا بطل! رأيك وصل وهينزل بعد المراجعة', 'ok');
+      fetchReviews();
+    } catch (_) {
+      showToast('حصلت مشكلة في الإرسال، جرّب تاني', 'warn');
+    }
+    setSendingFeedback(false);
+  };
+
+  const handleModerateReview = async (targetId, decision) => {
+    if (!adminKeySaved) return;
+    try {
+      const r = await fetch('/api/community', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'moderate_feedback',
+          adminKey: adminKeySaved,
+          targetId,
+          decision,
+        }),
+      });
+      const d = await r.json();
+      if (d && d.ok && Array.isArray(d.items)) {
+        setPublicReviews(d.items);
+        showToast(decision === 'approve' ? '✅ تم نشر الرأي للطلبة' : '🗑️ تم حذف الرأي', 'ok');
+      }
+    } catch (_) {}
+  };
   const getTodayStr = () => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -1784,6 +1992,10 @@ export default function Home() {
           'ok'
         );
       } catch (_) { }
+      if (willBeDone && !feedbackNudgeShownRef.current) {
+        feedbackNudgeShownRef.current = true;
+        setShowFeedbackNudge(true);
+      }
       return next;
     });
   };
@@ -6629,6 +6841,32 @@ export default function Home() {
               <button
                 type="button"
                 className="icon-btn"
+                onClick={() => {
+                  setShowLeaderboardModal(true);
+                  fetchLeaderboard();
+                }}
+                aria-label="لوحة شرف الشهر"
+                title="لوحة شرف الشهر 🏆"
+                style={{ position: 'relative' }}
+              >
+                <span style={{ fontSize: '16px', lineHeight: 1 }}>🏆</span>
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => {
+                  setShowFeedbackModal(true);
+                  fetchReviews();
+                }}
+                aria-label="آراء واقتراحات الطلبة"
+                title="آراء واقتراحات الطلبة 💬"
+                style={{ position: 'relative' }}
+              >
+                <span style={{ fontSize: '15px', lineHeight: 1 }}>💬</span>
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
                 onClick={() => setShowGuideModal(true)}
                 aria-label="دليل الاستخدام"
                 title="إزاي تستخدم دفتري؟"
@@ -7100,6 +7338,466 @@ export default function Home() {
               >
                 تمام، يلا نبدأ المذاكرة
               </button>
+            </div>
+          </div>
+        )}
+
+        {showFeedbackNudge && !showFeedbackModal && (
+          <div
+            dir="rtl"
+            style={{
+              position: 'fixed',
+              bottom: '18px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 9990,
+              background: dark ? 'rgba(15, 23, 42, 0.96)' : '#ffffff',
+              color: dark ? '#f8fafc' : '#0f172a',
+              border: '1px solid rgba(59, 130, 246, 0.45)',
+              borderRadius: '999px',
+              padding: '9px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '10px',
+              boxShadow: '0 12px 30px rgba(0,0,0,0.35)',
+              fontSize: '13px',
+              maxWidth: '92vw',
+            }}
+          >
+            <span>عاش! 👏 عندك اقتراح يطوّر دفتري؟</span>
+            <button
+              type="button"
+              onClick={() => {
+                setShowFeedbackNudge(false);
+                setShowFeedbackModal(true);
+                fetchReviews();
+              }}
+              style={{
+                background: '#2563eb',
+                color: '#fff',
+                border: 'none',
+                borderRadius: '999px',
+                padding: '5px 12px',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              شاركنا رأيك 💬
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowFeedbackNudge(false)}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: 'inherit',
+                opacity: 0.65,
+                cursor: 'pointer',
+                fontSize: '15px',
+              }}
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        {showLeaderboardModal && (
+          <div
+            onClick={() => setShowLeaderboardModal(false)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(2, 6, 23, 0.78)',
+              backdropFilter: 'blur(6px)',
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              dir="rtl"
+              style={{
+                width: '100%',
+                maxWidth: '430px',
+                maxHeight: '86vh',
+                overflowY: 'auto',
+                background: dark ? '#0f172a' : '#ffffff',
+                color: dark ? '#f8fafc' : '#0f172a',
+                border: dark ? '1px solid rgba(148, 163, 184, 0.2)' : '1px solid #e2e8f0',
+                borderRadius: '20px',
+                padding: '22px',
+                boxShadow: '0 20px 45px rgba(0, 0, 0, 0.45)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>
+                  🏆 لوحة شرف الشهر
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowLeaderboardModal(false)}
+                  style={{ background: 'transparent', border: 'none', color: 'inherit', fontSize: '20px', cursor: 'pointer', padding: '4px 8px' }}
+                >
+                  ×
+                </button>
+              </div>
+
+              <p style={{ margin: '0 0 12px', fontSize: '13px', opacity: 0.85, lineHeight: 1.5 }}>
+                أكتر 5 طلاب اجتهدوا الشهر ده (كل دقيقة مذاكرة = 1 نقطة • كل محاضرة ✓ = 15 نقطة).
+              </p>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
+                {loadingLeaderboard ? (
+                  <div style={{ textAlign: 'center', padding: '16px', opacity: 0.75, fontSize: '13px' }}>
+                    جاري تحميل أبطال الشهر... ⏳
+                  </div>
+                ) : leaderboardList.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '14px', borderRadius: '12px', background: dark ? 'rgba(30,41,59,0.7)' : '#f8fafc', fontSize: '13px' }}>
+                    لسه مفيش حد سجل اسمه الشهر ده — اكتب اسمك تحت وابقى المركز الأول! 🥇
+                  </div>
+                ) : (
+                  leaderboardList.slice(0, 5).map((item, idx) => {
+                    const medals = ['🥇', '🥈', '🥉', '4️⃣', '5️⃣'];
+                    const isMe = item.id === deviceId;
+                    const hrs = Math.floor((item.m || 0) / 60);
+                    const mins = (item.m || 0) % 60;
+                    return (
+                      <div
+                        key={item.id || idx}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          padding: '10px 12px',
+                          borderRadius: '12px',
+                          background: isMe
+                            ? 'rgba(37, 99, 235, 0.22)'
+                            : dark
+                            ? 'rgba(30, 41, 59, 0.7)'
+                            : '#f8fafc',
+                          border: isMe ? '1px solid #3b82f6' : '1px solid transparent',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <span style={{ fontSize: '18px' }}>{medals[idx] || idx + 1}</span>
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: '14px' }}>
+                              {item.n} {isMe ? '(أنت)' : ''}
+                            </div>
+                            <div style={{ fontSize: '11.5px', opacity: 0.75 }}>
+                              Level {item.l || '1'} • {hrs > 0 ? `${hrs} س ` : ''}{mins} د • ✓ {item.c || 0}
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ fontWeight: 800, fontSize: '13.5px', color: '#facc15' }}>
+                            {item.s || 0} نقطة
+                          </span>
+                          {adminKeySaved && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLeaderboardRow(item.id)}
+                              title="حذف (إدارة)"
+                              style={{ background: 'rgba(239,68,68,0.2)', border: 'none', borderRadius: '6px', padding: '3px 6px', cursor: 'pointer', fontSize: '12px' }}
+                            >
+                              🗑️
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div
+                style={{
+                  padding: '12px',
+                  borderRadius: '12px',
+                  background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc',
+                }}
+              >
+                <div style={{ fontSize: '12.5px', fontWeight: 700, marginBottom: '8px' }}>
+                  🎯 رصيدك اليوم: {Math.floor((Number(dailyStudySec) || 0) / 60)} دقيقة • {Object.keys(completedIds || {}).length} محاضرة ✓
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    type="text"
+                    value={studentDisplayName}
+                    onChange={(e) => setStudentDisplayName(e.target.value)}
+                    placeholder="اكتب اسمك للوحة الشرف..."
+                    maxLength={24}
+                    style={{
+                      flex: 1,
+                      padding: '9px 12px',
+                      borderRadius: '10px',
+                      border: '1px solid rgba(148,163,184,0.35)',
+                      background: dark ? '#0f172a' : '#ffffff',
+                      color: 'inherit',
+                      fontSize: '13px',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={savingRank}
+                    onClick={() => syncMyLeaderboardRank()}
+                    style={{
+                      padding: '9px 14px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                      color: '#ffffff',
+                      fontWeight: 700,
+                      fontSize: '13px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {savingRank ? '...' : 'تسجيل 🚀'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showFeedbackModal && (
+          <div
+            onClick={() => setShowFeedbackModal(false)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(2, 6, 23, 0.78)',
+              backdropFilter: 'blur(6px)',
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              dir="rtl"
+              style={{
+                width: '100%',
+                maxWidth: '430px',
+                maxHeight: '86vh',
+                overflowY: 'auto',
+                background: dark ? '#0f172a' : '#ffffff',
+                color: dark ? '#f8fafc' : '#0f172a',
+                border: dark ? '1px solid rgba(148, 163, 184, 0.2)' : '1px solid #e2e8f0',
+                borderRadius: '20px',
+                padding: '22px',
+                boxShadow: '0 20px 45px rgba(0, 0, 0, 0.45)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>
+                  💬 آراء واقتراحات الطلبة
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowFeedbackModal(false)}
+                  style={{ background: 'transparent', border: 'none', color: 'inherit', fontSize: '20px', cursor: 'pointer', padding: '4px 8px' }}
+                >
+                  ×
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+                {[
+                  { id: 'suggestion', label: '💡 اقتراح ميزة' },
+                  { id: 'review', label: '⭐ رأي وتقييم' },
+                  { id: 'bug', label: '🐞 مشكلة' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFeedbackType(tab.id)}
+                    style={{
+                      flex: 1,
+                      padding: '8px 6px',
+                      borderRadius: '10px',
+                      border: feedbackType === tab.id ? '1px solid #3b82f6' : '1px solid rgba(148,163,184,0.25)',
+                      background: feedbackType === tab.id ? 'rgba(37, 99, 235, 0.2)' : 'transparent',
+                      color: 'inherit',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <input
+                type="text"
+                value={studentDisplayName}
+                onChange={(e) => setStudentDisplayName(e.target.value)}
+                placeholder="اسمك (اختياري)..."
+                maxLength={28}
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  padding: '9px 12px',
+                  borderRadius: '10px',
+                  border: '1px solid rgba(148,163,184,0.3)',
+                  background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc',
+                  color: 'inherit',
+                  fontSize: '13px',
+                  marginBottom: '8px',
+                }}
+              />
+
+              <textarea
+                rows={3}
+                value={feedbackText}
+                onChange={(e) => setFeedbackText(e.target.value)}
+                placeholder="اكتب رأيك أو اقتراحك هنا (بيظهر للطلبة بعد المراجعة)..."
+                maxLength={500}
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  padding: '10px 12px',
+                  borderRadius: '12px',
+                  border: '1px solid rgba(148,163,184,0.3)',
+                  background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc',
+                  color: 'inherit',
+                  fontSize: '13.5px',
+                  resize: 'vertical',
+                  marginBottom: '10px',
+                }}
+              />
+
+              <button
+                type="button"
+                disabled={sendingFeedback}
+                onClick={handleSubmitFeedback}
+                style={{
+                  width: '100%',
+                  padding: '10px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  fontSize: '14px',
+                  cursor: 'pointer',
+                  marginBottom: '16px',
+                }}
+              >
+                {sendingFeedback ? 'جاري الإرسال...' : 'إرسال للمراجعة 🚀'}
+              </button>
+
+              <div style={{ borderTop: '1px solid rgba(148,163,184,0.2)', paddingTop: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+                  <strong style={{ fontSize: '13.5px' }}>
+                    {adminKeySaved ? '🛡️ إدارة الآراء (معلقة ومنشورة)' : '⭐ آراء واقتراحات الطلبة'}
+                  </strong>
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminUnlock((v) => !v)}
+                    style={{ background: 'transparent', border: 'none', color: 'inherit', opacity: 0.55, fontSize: '11.5px', cursor: 'pointer' }}
+                  >
+                    {adminKeySaved ? '🔓 وضع الإدارة مفعل' : '🔐 إدارة'}
+                  </button>
+                </div>
+
+                {showAdminUnlock && (
+                  <div style={{ display: 'flex', gap: '6px', marginBottom: '10px' }}>
+                    <input
+                      type="password"
+                      value={adminKeyInput}
+                      onChange={(e) => setAdminKeyInput(e.target.value)}
+                      placeholder="رمز الإدارة..."
+                      style={{
+                        flex: 1,
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        border: '1px solid rgba(148,163,184,0.35)',
+                        background: dark ? '#1e293b' : '#f1f5f9',
+                        color: 'inherit',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const k = adminKeyInput.trim();
+                        setAdminKeySaved(k);
+                        localStorage.setItem('daftary_admin_key_v1', k);
+                        setShowAdminUnlock(false);
+                        fetchReviews(k);
+                      }}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        background: '#2563eb',
+                        color: '#fff',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      دخول
+                    </button>
+                  </div>
+                )}
+
+                {loadingReviews ? (
+                  <div style={{ textAlign: 'center', fontSize: '12.5px', opacity: 0.7, padding: '10px' }}>جاري التحميل...</div>
+                ) : publicReviews.length === 0 ? (
+                  <div style={{ textAlign: 'center', fontSize: '12.5px', opacity: 0.7, padding: '10px' }}>
+                    لسه مفيش آراء منشورة — ابعت أول رأي!
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {publicReviews.map((rev, i) => (
+                      <div
+                        key={rev.id || i}
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: '12px',
+                          background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc',
+                          border: rev.status === 'pending' ? '1px dashed #eab308' : '1px solid transparent',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
+                          <strong>{rev.name} • Level {rev.level}</strong>
+                          <span style={{ opacity: 0.65 }}>{rev.status === 'pending' ? '⏳ معلق' : '✅ منشور'}</span>
+                        </div>
+                        <div style={{ fontSize: '13px', lineHeight: 1.5, opacity: 0.9 }}>{rev.msg}</div>
+                        {adminKeySaved && (
+                          <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+                            {rev.status !== 'approved' && (
+                              <button
+                                type="button"
+                                onClick={() => handleModerateReview(rev.id, 'approve')}
+                                style={{ background: '#16a34a', color: '#fff', border: 'none', borderRadius: '8px', padding: '4px 10px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                              >
+                                ✅ موافقة ونشر
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleModerateReview(rev.id, 'delete')}
+                              style={{ background: '#dc2626', color: '#fff', border: 'none', borderRadius: '8px', padding: '4px 10px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              🗑️ حذف
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
