@@ -1694,38 +1694,6 @@ function parseInteractiveQuiz(rawText = '') {
   const text = String(rawText || '').trim();
   if (!text) return { questions: [], extraText: '' };
 
-  // محاولة قراءة JSON إن وجد
-  try {
-    const jsonMatch = text.match(/\{[\s\S]*"questions"[\s\S]*\}|\[[\s\S]*\]/);
-    if (jsonMatch) {
-      const parsed = JSON.parse(jsonMatch[0]);
-      const arr = Array.isArray(parsed) ? parsed : parsed.questions;
-      if (Array.isArray(arr) && arr.length > 0) {
-        const qs = arr
-          .map((item, idx) => {
-            const opts = Array.isArray(item.options) ? item.options.map(String) : [];
-            let correctIdx = typeof item.correctIndex === 'number' ? item.correctIndex : -1;
-            if (correctIdx < 0 && item.answer !== undefined) {
-              const ansStr = String(item.answer).trim();
-              const letterMap = { 'أ': 0, 'ا': 0, 'ب': 1, 'ج': 2, 'د': 3, 'ه': 4, 'هـ': 4, A: 0, B: 1, C: 2, D: 3, E: 4 };
-              if (letterMap[ansStr.toUpperCase()] !== undefined) correctIdx = letterMap[ansStr.toUpperCase()];
-              else correctIdx = opts.findIndex((o) => o.includes(ansStr) || ansStr.includes(o));
-            }
-            if (!item.question || opts.length < 2 || correctIdx < 0 || correctIdx >= opts.length) return null;
-            return {
-              num: idx + 1,
-              question: String(item.question).trim(),
-              options: opts,
-              correctIndex: correctIdx,
-              explanation: item.explanation ? String(item.explanation).trim() : '',
-            };
-          })
-          .filter(Boolean);
-        if (qs.length > 0) return { questions: qs, extraText: '' };
-      }
-    }
-  } catch (_) {}
-
   const lines = text.split(/\r?\n/);
   const letterToIdx = {
     'أ': 0, 'ا': 0, 'إ': 0, 'آ': 0,
@@ -1736,7 +1704,6 @@ function parseInteractiveQuiz(rawText = '') {
     a: 0, b: 1, c: 2, d: 3, e: 4,
   };
 
-  // التقاط مفتاح الإجابات إذا كان في آخر النص
   const bottomAnswerKey = {};
   let answerKeyStartLine = lines.length;
   for (let i = 0; i < lines.length; i++) {
@@ -1745,7 +1712,7 @@ function parseInteractiveQuiz(rawText = '') {
       answerKeyStartLine = i;
       for (let j = i + 1; j < lines.length; j++) {
         const sub = lines[j].replace(/[*_]/g, '').trim();
-        const m = sub.match(/^(?:س|Q)?\s*(\d+)\s*[\)\.\-:\–]\s*\(?([أاإآبدجهـA-Ea-e])\)?/i);
+        const m = sub.match(/^(?:سؤال|س|Q)?\s*(\d+)\s*[\)\.\-:\–]?\s*\(?([أاإآبدجهـA-Ea-e])\)?/i);
         if (m) {
           const qn = Number(m[1]);
           const ch = m[2].toLowerCase();
@@ -1765,7 +1732,7 @@ function parseInteractiveQuiz(rawText = '') {
     if (cur.correctIndex === -1 && bottomAnswerKey[cur.num] !== undefined) {
       cur.correctIndex = bottomAnswerKey[cur.num];
     }
-    if (cur.options.length >= 2 && cur.correctIndex >= 0 && cur.correctIndex < cur.options.length) {
+    if (cur.question && cur.options.length >= 2 && cur.correctIndex >= 0 && cur.correctIndex < cur.options.length) {
       questions.push(cur);
     } else {
       extraLines.push(cur.rawLines.join('\n'));
@@ -1773,8 +1740,9 @@ function parseInteractiveQuiz(rawText = '') {
     cur = null;
   };
 
-  const qStartRegex = /^(?:\*\*|###?\s*)?(?:السؤال\s*)?(?:س|Q|Question)?\s*(\d+)\s*[\)\.\-:\–]\s*(.+)$/i;
-  const optRegex = /^(?:[-*•]\s*)?(?:\*\*)?\(?([أاإآبدجهـA-Ea-e])\)?\s*[\)\.\-:\–]\s*(.+)$/;
+  const qHeaderOnlyRegex = /^(?:\*\*|#{1,4}\s*)?(?:ال)?سؤال\s*(\d+)\s*[:\-–\.]?\s*(?:\*\*)?$/i;
+  const qStartRegex = /^(?:\*\*|#{1,4}\s*)?(?:(?:ال)?سؤال\s*|س\s*|Q\s*|Question\s*)?(\d+)\s*[\)\.\-:\–]\s*(.+)$/i;
+  const optRegex = /^(?:[-*•]\s*)?(?:\*\*)?(?:\(([أاإآبدجهـA-Ea-e])\)|([أاإآبدجهـA-Ea-e])\s*[\)\.\-:\–])\s*(?:\*\*)?\s*(.+)$/;
   const ansRegex = /^(?:[-*•✅✔️]\s*)?(?:\*\*)?(?:الإجابة(?:\s*الصحيحة)?|الاجابة(?:\s*الصحيحة)?|الحل(?:\s*الصحيح)?|الجواب|الصحيح|Answer|Correct(?:\s*Answer)?)\s*:?\s*(?:\*\*)?\s*(.+)$/i;
   const expRegex = /^(?:[-*•💡]\s*)?(?:\*\*)?(?:الشرح|التعليل|التفسير|السبب|توضيح|Explanation|Reason)\s*:?\s*(?:\*\*)?\s*(.+)$/i;
 
@@ -1789,11 +1757,11 @@ function parseInteractiveQuiz(rawText = '') {
 
     const optMatch = trimmed.match(optRegex);
     if (cur && optMatch) {
-      const ch = optMatch[1].toLowerCase();
-      const idx = letterToIdx[ch];
+      const rawLetter = (optMatch[1] || optMatch[2] || '').toLowerCase();
+      const idx = letterToIdx[rawLetter];
       if (idx !== undefined) {
-        const cleanOpt = optMatch[2].replace(/\*\*/g, '').trim();
-        cur.options.push({ idx, text: cleanOpt, letter: optMatch[1] });
+        const cleanOpt = optMatch[3].replace(/\*\*/g, '').trim();
+        cur.options.push({ idx, text: cleanOpt });
         cur.rawLines.push(rawLine);
         continue;
       }
@@ -1813,11 +1781,6 @@ function parseInteractiveQuiz(rawText = '') {
         );
         if (byText >= 0) cur.correctIndex = byText;
       }
-      // استخراج التعليل إن جاء في نفس سطر الإجابة
-      const inlineExp = ansBody.match(/(?:الشرح|التعليل|التفسير|السبب)\s*:\s*(.+)$/);
-      if (inlineExp && !cur.explanation) {
-        cur.explanation = inlineExp[1].trim();
-      }
       cur.rawLines.push(rawLine);
       continue;
     }
@@ -1829,14 +1792,26 @@ function parseInteractiveQuiz(rawText = '') {
       continue;
     }
 
+    const qHeaderMatch = trimmed.match(qHeaderOnlyRegex);
+    if (qHeaderMatch) {
+      flushCur();
+      cur = {
+        num: Number(qHeaderMatch[1]) || questions.length + 1,
+        question: '',
+        options: [],
+        correctIndex: -1,
+        explanation: '',
+        rawLines: [rawLine],
+      };
+      continue;
+    }
+
     const qMatch = trimmed.match(qStartRegex);
     if (qMatch && !optMatch) {
       flushCur();
-      const qNum = Number(qMatch[1]) || questions.length + 1;
-      const qText = qMatch[2].replace(/\*\*/g, '').trim();
       cur = {
-        num: qNum,
-        question: qText,
+        num: Number(qMatch[1]) || questions.length + 1,
+        question: qMatch[2].replace(/\*\*/g, '').trim(),
         options: [],
         correctIndex: -1,
         explanation: '',
@@ -1848,7 +1823,11 @@ function parseInteractiveQuiz(rawText = '') {
     if (cur) {
       cur.rawLines.push(rawLine);
       if (cur.options.length === 0) {
-        cur.question += ' ' + trimmed.replace(/\*\*/g, '');
+        const cleanedQLine = trimmed
+          .replace(/^(?:[-*•]\s*)?(?:\*\*)?(?:النص|السؤال|نص السؤال)\s*:?\s*(?:\*\*)?\s*/i, '')
+          .replace(/\*\*/g, '')
+          .trim();
+        cur.question = cur.question ? `${cur.question} ${cleanedQLine}` : cleanedQLine;
       }
     } else {
       extraLines.push(rawLine);
@@ -1857,16 +1836,14 @@ function parseInteractiveQuiz(rawText = '') {
 
   flushCur();
 
-  const normalized = questions.map((q, idx) => ({
-    num: idx + 1,
-    question: q.question,
-    options: q.options.map((o) => o.text),
-    correctIndex: q.correctIndex,
-    explanation: q.explanation,
-  }));
-
   return {
-    questions: normalized,
+    questions: questions.map((q, idx) => ({
+      num: idx + 1,
+      question: q.question,
+      options: q.options.map((o) => o.text),
+      correctIndex: q.correctIndex,
+      explanation: q.explanation,
+    })),
     extraText: extraLines.join('\n').replace(/\n{3,}/g, '\n\n').trim(),
   };
 }
