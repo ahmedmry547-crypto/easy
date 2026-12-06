@@ -1747,6 +1747,7 @@ export default function Home() {
   const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
   const [studentDisplayName, setStudentDisplayName] = useState('');
   const [savingRank, setSavingRank] = useState(false);
+  const [lbLockedMonth, setLbLockedMonth] = useState('');
 
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [feedbackType, setFeedbackType] = useState('suggestion');
@@ -1763,6 +1764,8 @@ export default function Home() {
   useEffect(() => {
     try {
       const savedName = localStorage.getItem('daftary_student_name_v1');
+      const savedLockedM = localStorage.getItem('daftary_lb_locked_month_v1');
+      if (savedLockedM) setLbLockedMonth(savedLockedM);
       if (savedName) setStudentDisplayName(savedName);
       const savedAdmin = localStorage.getItem('daftary_admin_key_v1');
       if (savedAdmin) setAdminKeySaved(savedAdmin);
@@ -1838,15 +1841,18 @@ export default function Home() {
     setLoadingReviews(false);
   };
 
-  const syncMyLeaderboardRank = async (explicitName, silent = false) => {
+  const syncMyLeaderboardRank = async (explicitName, silent = false, overrideDone = null) => {
     const id = deviceId || localStorage.getItem(DEVICE_STORAGE_KEY) || '';
     if (!id) return;
     const cleanName = String(explicitName ?? studentDisplayName ?? '').trim() || 'طالب دفتري';
     const mins = getTotalStudyMinutesAllTime();
-    const done = Object.keys(completedIds || {}).length;
+    const done = overrideDone !== null ? overrideDone : Object.keys(completedIds || {}).length;
+    const curMonth = new Date().toISOString().slice(0, 7);
     if (!silent) setSavingRank(true);
     try {
       localStorage.setItem('daftary_student_name_v1', cleanName);
+      localStorage.setItem('daftary_lb_locked_month_v1', curMonth);
+      setLbLockedMonth(curMonth);
       const r = await fetch('/api/community', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1861,7 +1867,7 @@ export default function Home() {
       });
       const d = await r.json();
       if (d && Array.isArray(d.top)) setLeaderboardList(d.top);
-      if (!silent) showToast('🏆 تم تحديث ترتيبك في لوحة الشرف!', 'ok');
+      if (!silent) showToast('🏆 تم تسجيل اسمك في لوحة شرف الشهر!', 'ok');
     } catch (_) {
       if (!silent) showToast('تعذر الاتصال بلوحة الشرف حالياً', 'warn');
     }
@@ -1957,10 +1963,10 @@ export default function Home() {
   useEffect(() => {
     const interval = setInterval(() => {
       const savedName = localStorage.getItem('daftary_student_name_v1');
-      if (savedName && dailyStudySec >= 120) {
+      if (savedName && dailyStudySec >= 60) {
         syncMyLeaderboardRank(savedName, true);
       }
-    }, 5 * 60 * 1000);
+    }, 60 * 1000);
     return () => clearInterval(interval);
   }, [dailyStudySec, completedIds, deviceId]);
 
@@ -1993,6 +1999,12 @@ export default function Home() {
           'ok'
         );
       } catch (_) { }
+      try {
+        const savedName = localStorage.getItem('daftary_student_name_v1');
+        if (savedName) {
+          syncMyLeaderboardRank(savedName, true, Object.keys(next).length);
+        }
+      } catch (_) {}
       if (willBeDone && !feedbackNudgeShownRef.current) {
         feedbackNudgeShownRef.current = true;
         setShowFeedbackNudge(true);
@@ -6844,7 +6856,12 @@ export default function Home() {
                 className="icon-btn"
                 onClick={() => {
                   setShowLeaderboardModal(true);
-                  fetchLeaderboard();
+                  const savedName = localStorage.getItem('daftary_student_name_v1');
+                  if (savedName) {
+                    syncMyLeaderboardRank(savedName, true);
+                  } else {
+                    fetchLeaderboard();
+                  }
                 }}
                 aria-label="لوحة شرف الشهر"
                 title="لوحة شرف الشهر 🏆"
@@ -7448,7 +7465,7 @@ export default function Home() {
               </div>
 
               <p style={{ margin: '0 0 12px', fontSize: '13px', opacity: 0.85, lineHeight: 1.5 }}>
-                أكتر 5 طلاب اجتهدوا الشهر ده (كل دقيقة مذاكرة = 1 نقطة • كل محاضرة ✓ = 15 نقطة).
+                أكتر 10 طلاب اجتهدوا الشهر ده (كل دقيقة مذاكرة = 1 نقطة • كل محاضرة ✓ = 15 نقطة).
               </p>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
@@ -7461,8 +7478,8 @@ export default function Home() {
                     لسه مفيش حد سجل اسمه الشهر ده — اكتب اسمك تحت وابقى المركز الأول! 🥇
                   </div>
                 ) : (
-                  leaderboardList.slice(0, 5).map((item, idx) => {
-                    const medals = ['🥇', '🥈', '🥉', '4️⃣', '5️⃣'];
+                  leaderboardList.slice(0, 10).map((item, idx) => {
+                    const medals = ['🥇', '🥈', '🥉'];
                     const isMe = item.id === deviceId;
                     const hrs = Math.floor((item.m || 0) / 60);
                     const mins = (item.m || 0) % 60;
@@ -7484,7 +7501,7 @@ export default function Home() {
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                          <span style={{ fontSize: '18px' }}>{medals[idx] || idx + 1}</span>
+                          <span style={{ fontSize: idx < 3 ? '18px' : '12.5px', fontWeight: 800, minWidth: '24px', textAlign: 'center', opacity: idx < 3 ? 1 : 0.8 }}>{medals[idx] || `#${idx + 1}`}</span>
                           <div>
                             <div style={{ fontWeight: 700, fontSize: '14px' }}>
                               {item.n} {isMe ? '(أنت)' : ''}
@@ -7525,41 +7542,63 @@ export default function Home() {
                 <div style={{ fontSize: '12.5px', fontWeight: 700, marginBottom: '8px' }}>
                   🎯 رصيدك اليوم: {Math.floor((Number(dailyStudySec) || 0) / 60)} دقيقة • {Object.keys(completedIds || {}).length} محاضرة ✓
                 </div>
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <input
-                    type="text"
-                    value={studentDisplayName}
-                    onChange={(e) => setStudentDisplayName(e.target.value)}
-                    placeholder="اكتب اسمك للوحة الشرف..."
-                    maxLength={24}
+                {lbLockedMonth === new Date().toISOString().slice(0, 7) && studentDisplayName.trim() ? (
+                  <div
                     style={{
-                      flex: 1,
                       padding: '9px 12px',
                       borderRadius: '10px',
-                      border: '1px solid rgba(148,163,184,0.35)',
-                      background: dark ? '#0f172a' : '#ffffff',
-                      color: 'inherit',
-                      fontSize: '13px',
-                    }}
-                  />
-                  <button
-                    type="button"
-                    disabled={savingRank}
-                    onClick={() => syncMyLeaderboardRank()}
-                    style={{
-                      padding: '9px 14px',
-                      borderRadius: '10px',
-                      border: 'none',
-                      background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
-                      color: '#ffffff',
-                      fontWeight: 700,
-                      fontSize: '13px',
-                      cursor: 'pointer',
+                      background: 'rgba(22, 163, 74, 0.16)',
+                      border: '1px solid rgba(34, 197, 94, 0.35)',
+                      fontSize: '12.5px',
+                      lineHeight: 1.5,
                     }}
                   >
-                    {savingRank ? '...' : 'تسجيل 🚀'}
-                  </button>
-                </div>
+                    <strong>✅ مسجل هذا الشهر باسم: {studentDisplayName}</strong>
+                    <div style={{ opacity: 0.8, fontSize: '11.5px', marginTop: '2px' }}>
+                      نقاطك وترتيبك بيتحدثوا تلقائياً مع كل دقيقة مذاكرة أو محاضرة ✓
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center', width: '100%' }}>
+                    <input
+                      type="text"
+                      value={studentDisplayName}
+                      onChange={(e) => setStudentDisplayName(e.target.value)}
+                      placeholder="اكتب اسمك للوحة الشرف..."
+                      maxLength={24}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        width: '100%',
+                        padding: '9px 10px',
+                        borderRadius: '10px',
+                        border: '1px solid rgba(148,163,184,0.35)',
+                        background: dark ? '#0f172a' : '#ffffff',
+                        color: 'inherit',
+                        fontSize: '13px',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={savingRank}
+                      onClick={() => syncMyLeaderboardRank()}
+                      style={{
+                        flexShrink: 0,
+                        whiteSpace: 'nowrap',
+                        padding: '9px 13px',
+                        borderRadius: '10px',
+                        border: 'none',
+                        background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                        color: '#ffffff',
+                        fontWeight: 700,
+                        fontSize: '13px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {savingRank ? '...' : 'تسجيل 🚀'}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>
