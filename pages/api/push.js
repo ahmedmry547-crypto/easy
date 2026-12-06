@@ -1,4 +1,6 @@
-import webpush from 'web-push';
+import * as webpushModule from 'web-push';
+
+const webpush = webpushModule.default || webpushModule;
 
 const PUBLIC_KEY =
     process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
@@ -11,7 +13,36 @@ const APPS_SCRIPT_URL =
     'https://script.google.com/macros/s/AKfycbxCgKdG3KYUT0XJ_iSq44sR9n-mrwAljzhDa650EMXSalRcEXIjSmMgKHFaFqPGmT-XIg/exec';
 const CRON_SECRET = process.env.PUSH_CRON_SECRET || 'daftary_push_2026';
 
-webpush.setVapidDetails('mailto:daftary.study@gmail.com', PUBLIC_KEY, PRIVATE_KEY);
+try {
+    if (webpush && typeof webpush.setVapidDetails === 'function') {
+        webpush.setVapidDetails('mailto:daftary.study@gmail.com', PUBLIC_KEY, PRIVATE_KEY);
+    }
+} catch (_) { }
+
+async function safeAppsScriptGet(url) {
+    const r = await fetch(url, { redirect: 'follow' });
+    const text = await r.text();
+    try {
+        return JSON.parse(text);
+    } catch (_) {
+        throw new Error(`Apps Script non-JSON response (HTTP ${r.status}): ${text.slice(0, 120)}`);
+    }
+}
+
+async function safeAppsScriptPost(url, payload) {
+    const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        redirect: 'follow',
+        body: JSON.stringify(payload),
+    });
+    const text = await r.text();
+    try {
+        return JSON.parse(text);
+    } catch (_) {
+        return { ok: r.ok, raw: text.slice(0, 120) };
+    }
+}
 
 export default async function handler(req, res) {
     if (req.method === 'POST') {
@@ -19,16 +50,12 @@ export default async function handler(req, res) {
 
         try {
             if (action === 'subscribe' && subscription && subscription.endpoint) {
-                await fetch(APPS_SCRIPT_URL, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        action: 'save_push_sub',
-                        endpoint: subscription.endpoint,
-                        subscription: JSON.stringify(subscription),
-                        level: level || '1',
-                        summary: summary || 'عندك محاضرات لسه ما خلصتهاش — ادخل ذاكر دلوقتي!',
-                    }),
+                await safeAppsScriptPost(APPS_SCRIPT_URL, {
+                    action: 'save_push_sub',
+                    endpoint: subscription.endpoint,
+                    subscription: JSON.stringify(subscription),
+                    level: level || '1',
+                    summary: summary || 'عندك محاضرات لسه ما خلصتهاش — ادخل ذاكر دلوقتي!',
                 });
 
                 try {
@@ -46,15 +73,11 @@ export default async function handler(req, res) {
             }
 
             if (action === 'sync' && endpoint) {
-                await fetch(APPS_SCRIPT_URL, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        action: 'sync_push_sub',
-                        endpoint,
-                        level: level || '1',
-                        summary: summary || '',
-                    }),
+                await safeAppsScriptPost(APPS_SCRIPT_URL, {
+                    action: 'sync_push_sub',
+                    endpoint,
+                    level: level || '1',
+                    summary: summary || '',
                 });
                 return res.status(200).json({ ok: true });
             }
@@ -72,8 +95,7 @@ export default async function handler(req, res) {
         }
 
         try {
-            const resp = await fetch(`${APPS_SCRIPT_URL}?action=get_push_subs`);
-            const data = await resp.json();
+            const data = await safeAppsScriptGet(`${APPS_SCRIPT_URL}?action=get_push_subs`);
             const subs = Array.isArray(data?.subs) ? data.subs : [];
 
             let sent = 0;
@@ -81,7 +103,8 @@ export default async function handler(req, res) {
 
             for (const row of subs) {
                 try {
-                    const subObj = typeof row.subscription === 'string' ? JSON.parse(row.subscription) : row.subscription;
+                    const subObj =
+                        typeof row.subscription === 'string' ? JSON.parse(row.subscription) : row.subscription;
                     if (!subObj || !subObj.endpoint) continue;
 
                     const lvlText = row.level === '2' ? 'Level 2' : 'Level 1';
@@ -103,13 +126,9 @@ export default async function handler(req, res) {
                     if (err && (err.statusCode === 410 || err.statusCode === 404)) {
                         removed += 1;
                         try {
-                            await fetch(APPS_SCRIPT_URL, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({
-                                    action: 'remove_push_sub',
-                                    endpoint: row.endpoint,
-                                }),
+                            await safeAppsScriptPost(APPS_SCRIPT_URL, {
+                                action: 'remove_push_sub',
+                                endpoint: row.endpoint,
                             });
                         } catch (_) { }
                     }
