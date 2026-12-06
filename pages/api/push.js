@@ -118,8 +118,9 @@ export default async function handler(req, res) {
                         try {
                             const arr = JSON.parse(rawSummary);
                             if (Array.isArray(arr) && arr.length > 0) {
-                                const slot = Math.floor(Date.now() / (4 * 60 * 60 * 1000));
-                                const idx = slot % arr.length;
+                                // تناوب حقيقي في كل إرسال أو كل فترة زمنية
+                                const tick = Math.floor(Date.now() / (5 * 60 * 1000));
+                                const idx = (tick + sent) % arr.length;
                                 bodyText = String(arr[idx] || bodyText);
                             }
                         } catch (_) {
