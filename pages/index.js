@@ -4447,6 +4447,13 @@ export default function Home() {
     try {
       if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
         new Notification(title, { body, icon: '/icon-192.png' });
+        return;
+      }
+      if (typeof window !== 'undefined' && localStorage.getItem('daftary_inapp_notif') === '1') {
+        if (typeof navigator !== 'undefined' && navigator.vibrate) {
+          navigator.vibrate([120, 60, 120]);
+        }
+        showToast(`🔔 ${title}: ${body}`, 'ok');
       }
     } catch (_) { }
   };
@@ -4454,7 +4461,12 @@ export default function Home() {
   const requestBrowserNotifications = async () => {
     try {
       if (typeof window === 'undefined' || !('Notification' in window)) {
-        showToast('المتصفح ده مش بيدعم إشعارات الشاشة', 'warn');
+        try { localStorage.setItem('daftary_inapp_notif', '1'); } catch (_) {}
+        setNotifPerm('granted');
+        if (typeof navigator !== 'undefined' && navigator.vibrate) {
+          navigator.vibrate([120, 60, 120]);
+        }
+        showToast('🔔 تم تفعيل تذكيرات المذاكرة داخل التطبيق بنجاح!', 'ok');
         return;
       }
       const res = await Notification.requestPermission();
