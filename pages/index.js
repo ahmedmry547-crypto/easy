@@ -8,14 +8,14 @@ const AI_SCRIPT_URL =
 const SUBSCRIPTION_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbz-MkkwjA6TaypH_roBHoCr5e8cO0gvX7yRDxLIj-fKFSD9udjniBTRZ2VxSLHvWkYp3w/exec';
 const SUB_STORAGE_KEY = 'daftary_sub_v1';
-  const TRIAL_DURATION_MS = 7 * 60 * 1000;
-  const TRIAL_START_KEY = 'daftary_trial_start_v1';
-  const TRIAL_AI_KEY = 'daftary_trial_ai_v1';
-  const TRIAL_ENDED_SHOWN_KEY = 'daftary_trial_ended_shown_v1';
-  const TRIAL_DOWNLOADED_KEY = 'daftary_trial_downloaded_v1';
-  const TRIAL_UPLOADED_KEY = 'daftary_trial_uploaded_v1';
-  const WA_CHANNEL_URL = 'https://whatsapp.com/channel/0029Vb9Mis75EjxsglwZWx3u';
-  const WA_DIRECT_URL = 'https://wa.me/201122479813?text=%D8%A7%D9%84%D8%B3%D9%84%D8%A7%D9%85%20%D8%B9%D9%84%D9%8A%D9%83%D9%85%D8%8C%20%D9%83%D9%86%D8%AA%20%D8%A8%D8%AC%D8%B1%D8%A8%20%D9%85%D9%86%D8%B5%D8%A9%20%D8%AF%D9%81%D8%AA%D8%B1%D9%8A%20%D9%88%D8%B9%D8%A7%D9%8A%D8%B2%20%D8%A3%D8%B4%D8%AA%D8%B1%D9%83%20%D9%88%D8%A3%D8%B3%D8%AA%D9%84%D9%85%20%D9%83%D9%88%D8%AF%20%D8%A7%D9%84%D8%AA%D9%81%D8%B9%D9%8A%D9%84%20%F0%9F%93%9A';
+const TRIAL_DURATION_MS = 7 * 60 * 1000;
+const TRIAL_START_KEY = 'daftary_trial_start_v1';
+const TRIAL_AI_KEY = 'daftary_trial_ai_v1';
+const TRIAL_ENDED_SHOWN_KEY = 'daftary_trial_ended_shown_v1';
+const TRIAL_DOWNLOADED_KEY = 'daftary_trial_downloaded_v1';
+const TRIAL_UPLOADED_KEY = 'daftary_trial_uploaded_v1';
+const WA_CHANNEL_URL = 'https://whatsapp.com/channel/0029Vb9Mis75EjxsglwZWx3u';
+const WA_DIRECT_URL = 'https://wa.me/201122479813?text=%D8%A7%D9%84%D8%B3%D9%84%D8%A7%D9%85%20%D8%B9%D9%84%D9%8A%D9%83%D9%85%D8%8C%20%D9%83%D9%86%D8%AA%20%D8%A8%D8%AC%D8%B1%D8%A8%20%D9%85%D9%86%D8%B5%D8%A9%20%D8%AF%D9%81%D8%AA%D8%B1%D9%8A%20%D9%88%D8%B9%D8%A7%D9%8A%D8%B2%20%D8%A3%D8%B4%D8%AA%D8%B1%D9%83%20%D9%88%D8%A3%D8%B3%D8%AA%D9%84%D9%85%20%D9%83%D9%88%D8%AF%20%D8%A7%D9%84%D8%AA%D9%81%D8%B9%D9%8A%D9%84%20%F0%9F%93%9A';
 const DEVICE_STORAGE_KEY = 'daftary_device_id';
 const DAILY_AI_LIMIT = 5;
 const GITHUB_LIBRARY_API = 'https://api.github.com/repos/ahmedmry547-crypto/easy/contents/pdfs';
@@ -2244,6 +2244,45 @@ function TypedAiContent({ content }) {
 }
 
 export default function Home() {
+  useEffect(() => {
+    const style = document.createElement('style');
+    style.id = 'daftary-no-copy';
+    style.innerHTML = `
+      * {
+        -webkit-user-select: none !important;
+        -moz-user-select: none !important;
+        -ms-user-select: none !important;
+        user-select: none !important;
+        -webkit-touch-callout: none !important;
+      }
+      input, textarea, [contenteditable="true"] {
+        -webkit-user-select: text !important;
+        -moz-user-select: text !important;
+        -ms-user-select: text !important;
+        user-select: text !important;
+        -webkit-touch-callout: default !important;
+      }
+    `;
+    document.head.appendChild(style);
+
+    const isEditable = (el) =>
+      el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+
+    const blockEvent = (e) => {
+      if (!isEditable(e.target)) e.preventDefault();
+    };
+
+    document.addEventListener('contextmenu', blockEvent);
+    document.addEventListener('copy', blockEvent);
+    document.addEventListener('cut', blockEvent);
+
+    return () => {
+      style.remove();
+      document.removeEventListener('contextmenu', blockEvent);
+      document.removeEventListener('copy', blockEvent);
+      document.removeEventListener('cut', blockEvent);
+    };
+  }, []);
   const [tree, setTree] = useState([]);
   const [scriptUrls, setScriptUrls] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -2296,7 +2335,7 @@ export default function Home() {
       if (savedName) setStudentDisplayName(savedName);
       const savedAdmin = localStorage.getItem('daftary_admin_key_v1');
       if (savedAdmin) setAdminKeySaved(savedAdmin);
-    } catch (_) {}
+    } catch (_) { }
   }, []);
 
   useEffect(() => {
@@ -2345,7 +2384,7 @@ export default function Home() {
       const r = await fetch('/api/community?action=leaderboard');
       const d = await r.json();
       if (d && Array.isArray(d.top)) setLeaderboardList(d.top);
-    } catch (_) {}
+    } catch (_) { }
     setLoadingLeaderboard(false);
   };
 
@@ -2364,7 +2403,7 @@ export default function Home() {
           localStorage.removeItem('daftary_admin_key_v1');
         }
       }
-    } catch (_) {}
+    } catch (_) { }
     setLoadingReviews(false);
   };
 
@@ -2422,10 +2461,10 @@ export default function Home() {
         setLeaderboardList(d.top);
         showToast('🗑️ تم حذف الاسم من لوحة الشرف', 'ok');
       }
-    } catch (_) {}
+    } catch (_) { }
   };
 
-  
+
 
   const handleSubmitFeedback = async () => {
     const msg = feedbackText.trim();
@@ -2477,7 +2516,7 @@ export default function Home() {
         setPublicReviews(d.items);
         showToast(decision === 'approve' ? '✅ تم نشر الرأي للطلبة' : '🗑️ تم حذف الرأي', 'ok');
       }
-    } catch (_) {}
+    } catch (_) { }
   };
   const getTodayStr = () => {
     const d = new Date();
@@ -2535,7 +2574,7 @@ export default function Home() {
         if (savedName) {
           syncMyLeaderboardRank(savedName, true, Object.keys(next).length);
         }
-      } catch (_) {}
+      } catch (_) { }
       if (willBeDone && !feedbackNudgeShownRef.current) {
         feedbackNudgeShownRef.current = true;
         setShowFeedbackNudge(true);
@@ -2728,7 +2767,7 @@ export default function Home() {
     try {
       localStorage.setItem(TRIAL_START_KEY, String(now));
       localStorage.removeItem(TRIAL_ENDED_SHOWN_KEY);
-    } catch (_) {}
+    } catch (_) { }
     setTrialStartAt(now);
     setTrialNow(now);
     setShowTrialWelcomeModal(false);
@@ -2752,7 +2791,7 @@ export default function Home() {
     setTrialDownloaded(true);
     try {
       localStorage.setItem(TRIAL_DOWNLOADED_KEY, '1');
-    } catch (_) {}
+    } catch (_) { }
   };
 
   const hasUsedTrialUpload = () => {
@@ -2770,7 +2809,7 @@ export default function Home() {
     setTrialUploaded(true);
     try {
       localStorage.setItem(TRIAL_UPLOADED_KEY, '1');
-    } catch (_) {}
+    } catch (_) { }
   };
 
   useEffect(() => {
@@ -3359,7 +3398,7 @@ export default function Home() {
         if (rawTrialAi) setTrialAiUsed(JSON.parse(rawTrialAi) || {});
         if (localStorage.getItem(TRIAL_DOWNLOADED_KEY) === '1') setTrialDownloaded(true);
         if (localStorage.getItem(TRIAL_UPLOADED_KEY) === '1') setTrialUploaded(true);
-      } catch (_) {}
+      } catch (_) { }
 
       const isPaidNow = Boolean(parsedSub?.code && parsedSub?.expiresAt && Date.now() < Number(parsedSub.expiresAt));
       const isTrialNow = Boolean(!isPaidNow && parsedTrialStart && Date.now() < parsedTrialStart + TRIAL_DURATION_MS);
@@ -4053,7 +4092,7 @@ export default function Home() {
         setTrialAiUsed(nextTrialAi);
         try {
           localStorage.setItem(TRIAL_AI_KEY, JSON.stringify(nextTrialAi));
-        } catch (_) {}
+        } catch (_) { }
       }
       if (action === 'custom') {
         incrementDailyUsage();
@@ -4461,7 +4500,7 @@ export default function Home() {
   const requestBrowserNotifications = async () => {
     try {
       if (typeof window === 'undefined' || !('Notification' in window)) {
-        try { localStorage.setItem('daftary_inapp_notif', '1'); } catch (_) {}
+        try { localStorage.setItem('daftary_inapp_notif', '1'); } catch (_) { }
         setNotifPerm('granted');
         if (typeof navigator !== 'undefined' && navigator.vibrate) {
           navigator.vibrate([120, 60, 120]);
@@ -4504,7 +4543,7 @@ export default function Home() {
             subscription: subJson,
             level: selectedLevel,
             summary,
-              pendingList: buildPushPendingList(),
+            pendingList: buildPushPendingList(),
           }),
         });
         showToast('🔔 تم تفعيل إشعارات الخلفية كل 4 ساعات بنجاح!', 'ok');
@@ -4531,7 +4570,7 @@ export default function Home() {
             endpoint: ep,
             level: selectedLevel,
             summary: buildPushSummaryText(),
-              pendingList: buildPushPendingList(),
+            pendingList: buildPushPendingList(),
           }),
         }).catch(() => { });
       } catch (_) { }
@@ -7664,30 +7703,30 @@ export default function Home() {
               >
                 <span style={{ fontSize: '15px', lineHeight: 1 }}>💬</span>
               </button>
-                <a
-                  href="https://wa.me/201122479813?text=%D8%A3%D9%87%D9%84%D8%A7%D9%8B%20%D8%A3%D8%AF%D9%85%D9%86%20%D8%AF%D9%81%D8%AA%D8%B1%D9%8A%D8%8C%20%D9%85%D8%AD%D8%AA%D8%A7%D8%AC%20%D9%85%D8%B3%D8%A7%D8%B9%D8%AF%D8%A9%20%D8%A8%D8%AE%D8%B5%D9%88%D8%B5%20%D8%A7%D9%84%D9%85%D9%86%D8%B5%D8%A9%3A"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="الدعم المباشر مع الأدمن"
-                  title="الدعم المباشر مع الأدمن 🛠️"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    padding: '6px 10px',
-                    borderRadius: '10px',
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    textDecoration: 'none',
-                    background: 'rgba(56, 189, 248, 0.14)',
-                    border: '1px solid rgba(56, 189, 248, 0.35)',
-                    color: '#38bdf8',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  <span>🛠️</span>
-                  <span>الدعم</span>
-                </a>
+              <a
+                href="https://wa.me/201122479813?text=%D8%A3%D9%87%D9%84%D8%A7%D9%8B%20%D8%A3%D8%AF%D9%85%D9%86%20%D8%AF%D9%81%D8%AA%D8%B1%D9%8A%D8%8C%20%D9%85%D8%AD%D8%AA%D8%A7%D8%AC%20%D9%85%D8%B3%D8%A7%D8%B9%D8%AF%D8%A9%20%D8%A8%D8%AE%D8%B5%D9%88%D8%B5%20%D8%A7%D9%84%D9%85%D9%86%D8%B5%D8%A9%3A"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="الدعم المباشر مع الأدمن"
+                title="الدعم المباشر مع الأدمن 🛠️"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '6px 10px',
+                  borderRadius: '10px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  textDecoration: 'none',
+                  background: 'rgba(56, 189, 248, 0.14)',
+                  border: '1px solid rgba(56, 189, 248, 0.35)',
+                  color: '#38bdf8',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <span>🛠️</span>
+                <span>الدعم</span>
+              </a>
               <button
                 type="button"
                 className="icon-btn"
@@ -8144,20 +8183,20 @@ export default function Home() {
                   <span style={{ fontSize: '12.5px', opacity: 0.85 }}>احفظ الملخصات والمحاضرات في التنزيلات وارجعلها في أي وقت.</span>
                 </div>
 
-                  <div style={{ padding: '10px 12px', borderRadius: '12px', background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc' }}>
-                    <strong style={{ display: 'block', fontSize: '14px', marginBottom: '3px' }}>5. عداد المذاكرة وبومودورو والإنجازات ⏱️🏆</strong>
-                    <span style={{ fontSize: '12.5px', opacity: 0.85 }}>تابع ساعات مذاكرتك اليومية بنظام التركيز (25/5)، وافتح أوسمة الإنجاز مع كل تقدم.</span>
-                  </div>
+                <div style={{ padding: '10px 12px', borderRadius: '12px', background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc' }}>
+                  <strong style={{ display: 'block', fontSize: '14px', marginBottom: '3px' }}>5. عداد المذاكرة وبومودورو والإنجازات ⏱️🏆</strong>
+                  <span style={{ fontSize: '12.5px', opacity: 0.85 }}>تابع ساعات مذاكرتك اليومية بنظام التركيز (25/5)، وافتح أوسمة الإنجاز مع كل تقدم.</span>
+                </div>
 
-                  <div style={{ padding: '10px 12px', borderRadius: '12px', background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc' }}>
-                    <strong style={{ display: 'block', fontSize: '14px', marginBottom: '3px' }}>6. لوحة الشرف والإشعارات الذكية 🔔🏅</strong>
-                    <span style={{ fontSize: '12.5px', opacity: 0.85 }}>نافس زمايلك في لوحة الشرف الشهرية، وفعّل الإشعارات عشان نفكّرك كل 4 ساعات بالمواد اللي وراك.</span>
-                  </div>
+                <div style={{ padding: '10px 12px', borderRadius: '12px', background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc' }}>
+                  <strong style={{ display: 'block', fontSize: '14px', marginBottom: '3px' }}>6. لوحة الشرف والإشعارات الذكية 🔔🏅</strong>
+                  <span style={{ fontSize: '12.5px', opacity: 0.85 }}>نافس زمايلك في لوحة الشرف الشهرية، وفعّل الإشعارات عشان نفكّرك كل 4 ساعات بالمواد اللي وراك.</span>
+                </div>
 
-                  <div style={{ padding: '10px 12px', borderRadius: '12px', background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc' }}>
-                    <strong style={{ display: 'block', fontSize: '14px', marginBottom: '3px' }}>7. اقتراحاتك والدعم المباشر 💬🛠️</strong>
-                    <span style={{ fontSize: '12.5px', opacity: 0.85 }}>شاركنا أفكارك لتطوير المنصة، أو تواصل مع الأدمن مباشرة من زرار الدعم في أعلى الصفحة.</span>
-                  </div>
+                <div style={{ padding: '10px 12px', borderRadius: '12px', background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc' }}>
+                  <strong style={{ display: 'block', fontSize: '14px', marginBottom: '3px' }}>7. اقتراحاتك والدعم المباشر 💬🛠️</strong>
+                  <span style={{ fontSize: '12.5px', opacity: 0.85 }}>شاركنا أفكارك لتطوير المنصة، أو تواصل مع الأدمن مباشرة من زرار الدعم في أعلى الصفحة.</span>
+                </div>
               </div>
 
               <button
@@ -8181,7 +8220,8 @@ export default function Home() {
           </div>
         )}
 
-        <style dangerouslySetInnerHTML={{ __html: `
+        <style dangerouslySetInnerHTML={{
+          __html: `
   @media (max-width: 640px) {
     .topbar-row {
       flex-wrap: wrap !important;
@@ -8573,8 +8613,8 @@ export default function Home() {
                           background: isMe
                             ? 'rgba(37, 99, 235, 0.22)'
                             : dark
-                            ? 'rgba(30, 41, 59, 0.7)'
-                            : '#f8fafc',
+                              ? 'rgba(30, 41, 59, 0.7)'
+                              : '#f8fafc',
                           border: isMe ? '1px solid #3b82f6' : '1px solid transparent',
                         }}
                       >
@@ -8700,7 +8740,7 @@ export default function Home() {
                         try {
                           localStorage.removeItem('daftary_student_name_v1');
                           localStorage.removeItem('daftary_lb_locked_month_v1');
-                        } catch (_) {}
+                        } catch (_) { }
                         setStudentDisplayName('');
                         setLbLockedMonth('');
                         if (myId) {
@@ -8719,7 +8759,7 @@ export default function Home() {
                             if (d && Array.isArray(d.top)) {
                               setLeaderboardList(d.top);
                             }
-                          } catch (_) {}
+                          } catch (_) { }
                         }
                         showToast('🗑️ تم حذف اسمك — يمكنك كتابة اسمك وإضافته من جديد', 'ok');
                       }}
@@ -9875,9 +9915,9 @@ export default function Home() {
                               )}
                             </span>
                             <span className="act-label">
-                                {btn.label}
-                                {!isPaidSub && trialAiUsed?.[btn.id] ? ' ✓' : ''}
-                              </span>
+                              {btn.label}
+                              {!isPaidSub && trialAiUsed?.[btn.id] ? ' ✓' : ''}
+                            </span>
                             <span className="act-desc">{btn.desc}</span>
                           </button>
                         ))}
@@ -9998,24 +10038,24 @@ export default function Home() {
                               <span className={`status-chip ${aiWasCached ? 'is-ok' : 'is-info'}`}>
                                 {aiWasCached ? 'محفوظ جاهز من الدفعة' : 'تم التوليد الآن'}
                               </span>
-                                {aiResultAction && !aiGenerating ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRunAiAction(aiResultAction, true)}
-                                    title="تجاهل الكاش وتوليد إجابة جديدة"
-                                    style={{
-                                      padding: '4px 10px',
-                                      fontSize: '12px',
-                                      borderRadius: '8px',
-                                      border: '1px solid rgba(56,189,248,0.4)',
-                                      background: 'rgba(56,189,248,0.12)',
-                                      color: '#38bdf8',
-                                      cursor: 'pointer',
-                                    }}
-                                  >
-                                    🔄 إعادة توليد
-                                  </button>
-                                ) : null}
+                              {aiResultAction && !aiGenerating ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRunAiAction(aiResultAction, true)}
+                                  title="تجاهل الكاش وتوليد إجابة جديدة"
+                                  style={{
+                                    padding: '4px 10px',
+                                    fontSize: '12px',
+                                    borderRadius: '8px',
+                                    border: '1px solid rgba(56,189,248,0.4)',
+                                    background: 'rgba(56,189,248,0.12)',
+                                    color: '#38bdf8',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  🔄 إعادة توليد
+                                </button>
+                              ) : null}
                               <span className="meta-lock">
                                 <Icon name="lock" size={13} /> محمي
                               </span>
