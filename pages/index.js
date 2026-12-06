@@ -8,6 +8,12 @@ const AI_SCRIPT_URL =
 const SUBSCRIPTION_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbz-MkkwjA6TaypH_roBHoCr5e8cO0gvX7yRDxLIj-fKFSD9udjniBTRZ2VxSLHvWkYp3w/exec';
 const SUB_STORAGE_KEY = 'daftary_sub_v1';
+  const TRIAL_DURATION_MS = 5 * 60 * 1000;
+  const TRIAL_START_KEY = 'daftary_trial_start_v1';
+  const TRIAL_AI_KEY = 'daftary_trial_ai_v1';
+  const TRIAL_ENDED_SHOWN_KEY = 'daftary_trial_ended_shown_v1';
+  const WA_CHANNEL_URL = 'https://whatsapp.com/channel/0029Vb9Mis75EjxsglwZWx3u';
+  const WA_DIRECT_URL = 'https://wa.me/201122479813?text=%D8%A7%D9%84%D8%B3%D9%84%D8%A7%D9%85%20%D8%B9%D9%84%D9%8A%D9%83%D9%85%D8%8C%20%D9%83%D9%86%D8%AA%20%D8%A8%D8%AC%D8%B1%D8%A8%20%D9%85%D9%86%D8%B5%D8%A9%20%D8%AF%D9%81%D8%AA%D8%B1%D9%8A%20%D9%88%D8%B9%D8%A7%D9%8A%D8%B2%20%D8%A3%D8%B4%D8%AA%D8%B1%D9%83%20%D9%88%D8%A3%D8%B3%D8%AA%D9%84%D9%85%20%D9%83%D9%88%D8%AF%20%D8%A7%D9%84%D8%AA%D9%81%D8%B9%D9%8A%D9%84%20%F0%9F%93%9A';
 const DEVICE_STORAGE_KEY = 'daftary_device_id';
 const DAILY_AI_LIMIT = 5;
 const GITHUB_LIBRARY_API = 'https://api.github.com/repos/ahmedmry547-crypto/easy/contents/pdfs';
@@ -1734,6 +1740,13 @@ export default function Home() {
 
   const [deviceId, setDeviceId] = useState('');
   const [subData, setSubData] = useState(null);
+  const [trialStartAt, setTrialStartAt] = useState(null);
+  const [trialNow, setTrialNow] = useState(() => Date.now());
+  const [trialAiUsed, setTrialAiUsed] = useState({});
+  const [showTrialWelcomeModal, setShowTrialWelcomeModal] = useState(false);
+  const [showTrialEndedModal, setShowTrialEndedModal] = useState(false);
+  const [redirectCountdown, setRedirectCountdown] = useState(10);
+  const [autoRedirectCancelled, setAutoRedirectCancelled] = useState(false);
   const [codeInput, setCodeInput] = useState('');
   const [activatingCode, setActivatingCode] = useState(false);
   const [codeError, setCodeError] = useState('');
@@ -2175,10 +2188,74 @@ export default function Home() {
   const fileInputRef = useRef(null);
   const pathRestoredRef = useRef(false);
 
-  const isSubscribed = useMemo(() => {
+  const isPaidSub = useMemo(() => {
     if (!subData || !subData.code || !subData.expiresAt) return false;
     return Date.now() < Number(subData.expiresAt);
   }, [subData]);
+
+  const isTrialActive = useMemo(() => {
+    if (isPaidSub || !trialStartAt) return false;
+    return trialNow < Number(trialStartAt) + TRIAL_DURATION_MS;
+  }, [isPaidSub, trialStartAt, trialNow]);
+
+  const trialSecondsLeft = useMemo(() => {
+    if (!isTrialActive || !trialStartAt) return 0;
+    return Math.max(0, Math.ceil((Number(trialStartAt) + TRIAL_DURATION_MS - trialNow) / 1000));
+  }, [isTrialActive, trialStartAt, trialNow]);
+
+  const isSubscribed = useMemo(() => isPaidSub || isTrialActive, [isPaidSub, isTrialActive]);
+
+  const startFreeTrial = () => {
+    const now = Date.now();
+    try {
+      localStorage.setItem(TRIAL_START_KEY, String(now));
+      localStorage.removeItem(TRIAL_ENDED_SHOWN_KEY);
+    } catch (_) {}
+    setTrialStartAt(now);
+    setTrialNow(now);
+    setShowTrialWelcomeModal(false);
+    setActiveTab('drive');
+    setShowGuideModal(true);
+    showToast('🎁 بدأت تجربتك المجانية لمدة 5 دقائق!', 'ok');
+  };
+
+  useEffect(() => {
+    if (isPaidSub || !trialStartAt) return;
+    const endAt = Number(trialStartAt) + TRIAL_DURATION_MS;
+    if (Date.now() >= endAt) return;
+    const id = setInterval(() => {
+      const now = Date.now();
+      setTrialNow(now);
+      if (now >= endAt) {
+        clearInterval(id);
+        setActiveFile(null);
+        setIsPrivacyBlackout(false);
+        try {
+          if (!localStorage.getItem(TRIAL_ENDED_SHOWN_KEY)) {
+            localStorage.setItem(TRIAL_ENDED_SHOWN_KEY, '1');
+            setShowTrialEndedModal(true);
+            setRedirectCountdown(10);
+            setAutoRedirectCancelled(false);
+          }
+        } catch (_) {
+          setShowTrialEndedModal(true);
+        }
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [isPaidSub, trialStartAt]);
+
+  useEffect(() => {
+    if (!showTrialEndedModal || autoRedirectCancelled || isPaidSub) return;
+    if (redirectCountdown <= 0) {
+      window.location.href = WA_CHANNEL_URL;
+      return;
+    }
+    const t = setTimeout(() => {
+      setRedirectCountdown((c) => c - 1);
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [showTrialEndedModal, redirectCountdown, autoRedirectCancelled, isPaidSub]);
 
   const isExpiredSub = useMemo(() => {
     if (!subData || !subData.code || !subData.expiresAt) return false;
@@ -2713,7 +2790,30 @@ export default function Home() {
         }
       }
 
-      const activeNow = Boolean(parsedSub?.code && parsedSub?.expiresAt && Date.now() < Number(parsedSub.expiresAt));
+      const rawTrialStart = localStorage.getItem(TRIAL_START_KEY);
+      const parsedTrialStart = rawTrialStart ? Number(rawTrialStart) : null;
+      if (parsedTrialStart && !Number.isNaN(parsedTrialStart)) {
+        setTrialStartAt(parsedTrialStart);
+      }
+      try {
+        const rawTrialAi = localStorage.getItem(TRIAL_AI_KEY);
+        if (rawTrialAi) setTrialAiUsed(JSON.parse(rawTrialAi) || {});
+      } catch (_) {}
+
+      const isPaidNow = Boolean(parsedSub?.code && parsedSub?.expiresAt && Date.now() < Number(parsedSub.expiresAt));
+      const isTrialNow = Boolean(!isPaidNow && parsedTrialStart && Date.now() < parsedTrialStart + TRIAL_DURATION_MS);
+      const activeNow = isPaidNow || isTrialNow;
+
+      if (!isPaidNow && !parsedTrialStart) {
+        setShowTrialWelcomeModal(true);
+      } else if (!isPaidNow && parsedTrialStart && Date.now() >= parsedTrialStart + TRIAL_DURATION_MS) {
+        if (!localStorage.getItem(TRIAL_ENDED_SHOWN_KEY)) {
+          localStorage.setItem(TRIAL_ENDED_SHOWN_KEY, '1');
+          setShowTrialEndedModal(true);
+          setRedirectCountdown(10);
+          setAutoRedirectCancelled(false);
+        }
+      }
       const savedTab = localStorage.getItem('daftary_active_tab');
       if (!activeNow) {
         setActiveTab('downloads');
@@ -3286,6 +3386,10 @@ export default function Home() {
     }
     if (aiGenerating) return;
 
+    if (!isPaidSub && trialAiUsed && trialAiUsed[action]) {
+      showToast('استخدمت تجربتك المجانية لهذه الأداة (مرة واحدة) — اشترك للاستخدام المفتوح 🚀', 'warn');
+      return;
+    }
     if (action === 'custom') {
       if (!aiCustomQuestion.trim()) {
         showToast('اكتب سؤالك أولاً', 'warn');
@@ -3338,6 +3442,13 @@ export default function Home() {
       setAiResponse(data.result);
       setAiResultAction(action);
       setAiWasCached(Boolean(data.cached));
+      if (!isPaidSub) {
+        const nextTrialAi = { ...(trialAiUsed || {}), [action]: true };
+        setTrialAiUsed(nextTrialAi);
+        try {
+          localStorage.setItem(TRIAL_AI_KEY, JSON.stringify(nextTrialAi));
+        } catch (_) {}
+      }
       if (action === 'custom') {
         incrementDailyUsage();
       }
@@ -4210,6 +4321,45 @@ export default function Home() {
           </div>
         )}
       </form>
+      <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px dashed rgba(148,163,184,0.3)', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+        <a
+          href={WA_DIRECT_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{
+            flex: '1 1 180px',
+            textAlign: 'center',
+            padding: '10px 12px',
+            borderRadius: '10px',
+            background: '#16a34a',
+            color: '#ffffff',
+            fontWeight: 700,
+            fontSize: '13px',
+            textDecoration: 'none',
+          }}
+        >
+          💬 تواصل للاشتراك (01122479813)
+        </a>
+        <a
+          href={WA_CHANNEL_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{
+            flex: '1 1 180px',
+            textAlign: 'center',
+            padding: '10px 12px',
+            borderRadius: '10px',
+            background: 'rgba(37, 99, 235, 0.16)',
+            border: '1px solid rgba(59, 130, 246, 0.4)',
+            color: 'inherit',
+            fontWeight: 700,
+            fontSize: '13px',
+            textDecoration: 'none',
+          }}
+        >
+          📢 قناة دفتري على واتساب
+        </a>
+      </div>
     </section>
   );
 
@@ -7383,6 +7533,240 @@ export default function Home() {
     }
   }
 ` }} />
+        {showTrialWelcomeModal && !isPaidSub && (
+          <div
+            dir="rtl"
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9999,
+              background: 'rgba(2, 6, 23, 0.78)',
+              backdropFilter: 'blur(6px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+            }}
+          >
+            <div
+              style={{
+                width: '100%',
+                maxWidth: '430px',
+                borderRadius: '18px',
+                background: dark ? '#0f172a' : '#ffffff',
+                color: dark ? '#f8fafc' : '#0f172a',
+                border: '1px solid rgba(59,130,246,0.35)',
+                boxShadow: '0 24px 60px rgba(0,0,0,0.45)',
+                padding: '20px',
+              }}
+            >
+              <div style={{ fontSize: '28px', marginBottom: '6px' }}>🎁</div>
+              <h3 style={{ margin: '0 0 8px', fontSize: '18px', fontWeight: 800 }}>
+                أهلاً بك في منصة دفتري!
+              </h3>
+              <p style={{ margin: '0 0 12px', fontSize: '13.5px', lineHeight: 1.65, opacity: 0.9 }}>
+                ليك <strong>تجربة مجانية لمدة 5 دقائق</strong> تتصفح فيها كل المحاضرات والمكتبة والفيديوهات، وتجرب المساعد الذكي بنفسك:
+              </p>
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: '12px',
+                  background: dark ? 'rgba(30,41,59,0.75)' : '#f1f5f9',
+                  fontSize: '12.5px',
+                  lineHeight: 1.7,
+                  marginBottom: '14px',
+                }}
+              >
+                • 📘 <strong>1 ملخص شامل</strong> + 💡 <strong>1 شرح مبسط</strong>
+                <br />• ❓ <strong>1 كويز سريع</strong> + 📝 <strong>1 امتحان متوقع</strong>
+                <br />• 📖 بعد البدء هيفتحلك <strong>دليل الاستخدام</strong> تلقائياً
+              </div>
+              <button
+                type="button"
+                onClick={startFreeTrial}
+                style={{
+                  width: '100%',
+                  padding: '12px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                  color: '#ffffff',
+                  fontWeight: 800,
+                  fontSize: '14px',
+                  cursor: 'pointer',
+                  marginBottom: '8px',
+                }}
+              >
+                ابدأ التجربة المجانية (5 دقائق) 🚀
+              </button>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <a
+                  href={WA_CHANNEL_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    flex: 1,
+                    textAlign: 'center',
+                    padding: '9px',
+                    borderRadius: '10px',
+                    background: 'rgba(22,163,74,0.16)',
+                    border: '1px solid rgba(34,197,94,0.35)',
+                    color: 'inherit',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    textDecoration: 'none',
+                  }}
+                >
+                  📢 قناة الواتساب
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setShowTrialWelcomeModal(false)}
+                  style={{
+                    flex: 1,
+                    padding: '9px',
+                    borderRadius: '10px',
+                    border: '1px solid rgba(148,163,184,0.35)',
+                    background: 'transparent',
+                    color: 'inherit',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  عندي كود تفعيل 🔑
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showTrialEndedModal && !isPaidSub && (
+          <div
+            dir="rtl"
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9999,
+              background: 'rgba(2, 6, 23, 0.82)',
+              backdropFilter: 'blur(6px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+            }}
+          >
+            <div
+              style={{
+                width: '100%',
+                maxWidth: '430px',
+                borderRadius: '18px',
+                background: dark ? '#0f172a' : '#ffffff',
+                color: dark ? '#f8fafc' : '#0f172a',
+                border: '1px solid rgba(239,68,68,0.4)',
+                boxShadow: '0 24px 60px rgba(0,0,0,0.5)',
+                padding: '20px',
+              }}
+            >
+              <div style={{ fontSize: '28px', marginBottom: '6px' }}>⏳</div>
+              <h3 style={{ margin: '0 0 8px', fontSize: '18px', fontWeight: 800 }}>
+                انتهت مدة التجربة المجانية (5 دقائق)
+              </h3>
+              <p style={{ margin: '0 0 12px', fontSize: '13.5px', lineHeight: 1.65, opacity: 0.9 }}>
+                نتمنى تكون المنصة عجبتك! تقدر تشترك دلوقتي وتفتح كل المواد والمساعد الذكي بالكامل، أو تتابع التحديثات على قناة واتساب:
+              </p>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
+                <a
+                  href={WA_CHANNEL_URL}
+                  style={{
+                    textAlign: 'center',
+                    padding: '11px 12px',
+                    borderRadius: '12px',
+                    background: 'linear-gradient(135deg, #16a34a, #15803d)',
+                    color: '#ffffff',
+                    fontWeight: 800,
+                    fontSize: '13.5px',
+                    textDecoration: 'none',
+                  }}
+                >
+                  📢 الانتقال إلى قناة دفتري على واتساب
+                </a>
+                <a
+                  href={WA_DIRECT_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    textAlign: 'center',
+                    padding: '10px 12px',
+                    borderRadius: '12px',
+                    background: 'rgba(37, 99, 235, 0.16)',
+                    border: '1px solid rgba(59, 130, 246, 0.4)',
+                    color: 'inherit',
+                    fontWeight: 700,
+                    fontSize: '13px',
+                    textDecoration: 'none',
+                  }}
+                >
+                  💬 تواصل للاشتراك ومعرفة التفاصيل (01122479813)
+                </a>
+              </div>
+
+              {!autoRedirectCancelled ? (
+                <div
+                  style={{
+                    padding: '9px 10px',
+                    borderRadius: '10px',
+                    background: 'rgba(245, 158, 11, 0.14)',
+                    border: '1px solid rgba(245, 158, 11, 0.35)',
+                    fontSize: '12px',
+                    textAlign: 'center',
+                  }}
+                >
+                  <div>
+                    سيتم تحويلك تلقائياً إلى <strong>قناة الواتساب</strong> خلال{' '}
+                    <strong>{redirectCountdown}</strong> ثوانٍ...
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAutoRedirectCancelled(true)}
+                    style={{
+                      marginTop: '6px',
+                      background: 'transparent',
+                      border: 'none',
+                      color: '#38bdf8',
+                      fontWeight: 700,
+                      fontSize: '12px',
+                      cursor: 'pointer',
+                      textDecoration: 'underline',
+                    }}
+                  >
+                    إلغاء التحويل التلقائي (عندي كود تفعيل)
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowTrialEndedModal(false)}
+                  style={{
+                    width: '100%',
+                    padding: '9px',
+                    borderRadius: '10px',
+                    border: '1px solid rgba(148,163,184,0.35)',
+                    background: 'transparent',
+                    color: 'inherit',
+                    fontSize: '12.5px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  إغلاق وإدخال كود التفعيل 🔑
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {showFeedbackNudge && !showFeedbackModal && (
           <div
             dir="rtl"
@@ -8717,7 +9101,10 @@ export default function Home() {
                                 <Icon name={btn.icon} size={20} />
                               )}
                             </span>
-                            <span className="act-label">{btn.label}</span>
+                            <span className="act-label">
+                                {btn.label}
+                                {!isPaidSub && trialAiUsed?.[btn.id] ? ' ✓' : ''}
+                              </span>
                             <span className="act-desc">{btn.desc}</span>
                           </button>
                         ))}
