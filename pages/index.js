@@ -4790,7 +4790,7 @@ export default function Home() {
   );
 
   const renderFolderCard = ({ id, name, sub, onOpen, foot }) => (
-    <div key={id} className="folder" style={{ '--tone': `var(--t${toneIndex(name)})` }}>
+    <div key={id} className="folder" style={{ '--tone': '#38bdf8' }}>
       <button type="button" className="folder-main" onClick={onOpen}>
         <span className="folder-ico">
           <Icon name="folder" size={26} strokeWidth={1.6} />
