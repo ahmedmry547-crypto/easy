@@ -1,25 +1,13 @@
-const MISTRAL_KEYS = [
-  "mstrl_R7QoGOqBYBnjCcCPZqn7k1nIvKDc7Xm7_2a7IYo",
-  "mstrl_KS4KnpSwPhzcc1ERERggkLHqVwEDSM88_1MLFbG",
-  "mstrl_31Y8O9uqtWW1qGltqfauiDUYucV3wuji_3y0JBe",
-  "mstrl_9ROX68Sqeb3CDPIQMvjBsTTsXSzu9mLg_0D0Pws",
-  "mstrl_R1UYg6rGjDb8w7iZYL5zXRtFrpZu3p33_1r67r",
-  "mstrl_qRj55289BC4sRPLMuZII2qD6tHvk9k2c_0fV9QE",
-  "mstrl_klLwgjRRkflS9bytdl0zqgLcFGOmQhdf_2Uy7yY",
-  "mstrl_fWDsNIFfAfNLk2KJtNt6Bmnm6z0gADsf_36rkqC",
-];
+const MISTRAL_KEYS = (process.env.MISTRAL_KEYS || process.env.MISTRAL_API_KEY || "")
+  .split(",")
+  .map((k) => k.trim())
+  .filter(Boolean);
 
 const OR_PREFIX = "sk-or-" + "v1-";
-const OPENROUTER_KEYS = [
-  OR_PREFIX + "09e807479833e9500b6d0cfe3961aea74e8d41b42337d46768883a8763c967eb",
-  OR_PREFIX + "38c274516793e5de53b036891e2e81e89521476b6c257087eaf933fef68f6385",
-  OR_PREFIX + "6c30ebc5d1b4ca2e2bf921f21ceed779d76bcb405bf8f859d954f66e4d63f4bf",
-  OR_PREFIX + "78d1c787b60955e5bb35ce69f8e42589746a5228fd3cbcea5c4aba50f633cadd",
-  OR_PREFIX + "c9008eb2a4a81b43158de2035183a393f1369668aecf6fbf9f30d552e4e981ec",
-  OR_PREFIX + "0f96714020d6eaaa5e5a60902d946dee89d3d3b712cb91588a233b4e92f2a80e",
-  OR_PREFIX + "a4253ac49f2a570213872c9142733fdc97489306c1c14adf34750dc44102a70d",
-  OR_PREFIX + "d4ce42325af20a66e1de5b752a974c29542add2d5cf5e553ba8ef3d17d5b6d70",
-];
+const OPENROUTER_KEYS = (process.env.OPENROUTER_KEYS || process.env.OPENROUTER_API_KEY || "")
+  .split(",")
+  .map((k) => k.trim())
+  .filter(Boolean);
 
 function buildPrompt(action, lectureName, text, question) {
   const rules = [
