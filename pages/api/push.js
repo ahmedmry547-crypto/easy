@@ -10,7 +10,7 @@ const PRIVATE_KEY =
     'hgAVA1YgfNnwOPJewCaroKTbme-JhnEZpFTTCyN1k6g';
 const APPS_SCRIPT_URL =
     process.env.APPS_SCRIPT_PUSH_URL ||
-    'https://script.google.com/macros/s/AKfycbxCgKdG3KYUT0XJ_iSq44sR9n-mrwAljzhDa650EMXSalRcEXIjSmMgKHFaFqPGmT-XIg/exec';
+    'https://script.google.com/macros/s/AKfycbzppdVzpI7rpGdgpz3XNujGC9_lSp4edTMQckFH9r9dic4QkAeOz5ysPJOsnmiQuVwObQ/exec';
 const CRON_SECRET = process.env.PUSH_CRON_SECRET || 'daftary_push_2026';
 
 try {
