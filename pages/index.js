@@ -7360,12 +7360,20 @@ export default function Home() {
           </div>
         )}
 
+        <style dangerouslySetInnerHTML={{ __html: `
+  @media (max-width: 600px) {
+    .topbar { flex-wrap: wrap !important; gap: 10px !important; }
+    .topbar > div:first-child { flex: 1 1 100% !important; min-width: 0 !important; }
+    .topbar-actions { width: 100% !important; justify-content: space-between !important; gap: 6px !important; }
+    .topbar-actions .icon-btn { flex: 1 1 0 !important; max-width: 54px !important; height: 38px !important; }
+  }
+` }} />
         {showFeedbackNudge && !showFeedbackModal && (
           <div
             dir="rtl"
             style={{
               position: 'fixed',
-              bottom: '18px',
+              bottom: '84px',
               left: '50%',
               transform: 'translateX(-50%)',
               zIndex: 9990,
@@ -7382,7 +7390,7 @@ export default function Home() {
               maxWidth: '92vw',
             }}
           >
-            <span>عاش! 👏 عندك اقتراح يطوّر دفتري؟</span>
+            <span>عاش! 👏 عندك اقتراح؟</span>
             <button
               type="button"
               onClick={() => {
