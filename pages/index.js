@@ -4480,6 +4480,7 @@ export default function Home() {
             subscription: subJson,
             level: selectedLevel,
             summary,
+              pendingList: buildPushPendingList(),
           }),
         });
         showToast('🔔 تم تفعيل إشعارات الخلفية كل 4 ساعات بنجاح!', 'ok');
@@ -4506,6 +4507,7 @@ export default function Home() {
             endpoint: ep,
             level: selectedLevel,
             summary: buildPushSummaryText(),
+              pendingList: buildPushPendingList(),
           }),
         }).catch(() => { });
       } catch (_) { }
