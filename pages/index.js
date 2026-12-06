@@ -4069,7 +4069,7 @@ export default function Home() {
   //  الواجهة الجديدة — مشتقات العرض فقط (لا تغيّر أي منطق أو حالة)
   // =====================================================================
   const coverState = isSubscribed ? (isOfflineMode ? 'offline' : 'active') : isExpiredSub ? 'expired' : 'none';
-  const daysLeft = isSubscribed
+  const daysLeft = isPaidSub && subData?.expiresAt
     ? Math.max(0, Math.ceil((Number(subData.expiresAt) - Date.now()) / 86400000))
     : 0;
   const arDays = (n) =>
