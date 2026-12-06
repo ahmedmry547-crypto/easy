@@ -46,7 +46,11 @@ async function safeAppsScriptPost(url, payload) {
 
 export default async function handler(req, res) {
     if (req.method === 'POST') {
-        const { action, subscription, endpoint, level, summary } = req.body || {};
+        const { action, subscription, endpoint, level, summary, pendingList } = req.body || {};
+        const packedSummary =
+            Array.isArray(pendingList) && pendingList.length > 0
+                ? JSON.stringify(pendingList.slice(0, 12))
+                : summary || '';
 
         try {
             if (action === 'subscribe' && subscription && subscription.endpoint) {
@@ -55,7 +59,7 @@ export default async function handler(req, res) {
                     endpoint: subscription.endpoint,
                     subscription: JSON.stringify(subscription),
                     level: level || '1',
-                    summary: summary || 'عندك محاضرات لسه ما خلصتهاش — ادخل ذاكر دلوقتي!',
+                    summary: packedSummary || 'عندك محاضرات لسه ما خلصتهاش — ادخل ذاكر دلوقتي!',
                 });
 
                 try {
@@ -77,7 +81,7 @@ export default async function handler(req, res) {
                     action: 'sync_push_sub',
                     endpoint,
                     level: level || '1',
-                    summary: summary || '',
+                    summary: packedSummary || '',
                 });
                 return res.status(200).json({ ok: true });
             }
@@ -108,10 +112,24 @@ export default async function handler(req, res) {
                     if (!subObj || !subObj.endpoint) continue;
 
                     const lvlText = row.level === '2' ? 'Level 2' : 'Level 1';
-                    const bodyText =
-                        row.summary && row.summary.trim()
-                            ? row.summary
-                            : `راجع محاضرات ${lvlText} دلوقتي وكمّل اللي وراك!`;
+                    let bodyText = `راجع محاضرات ${lvlText} دلوقتي وكمّل اللي وراك!`;
+                    const rawSummary = (row.summary || '').trim();
+                    if (rawSummary.startsWith('[')) {
+                        try {
+                            const arr = JSON.parse(rawSummary);
+                            if (Array.isArray(arr) && arr.length > 0) {
+                                const slot = Math.floor(Date.now() / (4 * 60 * 60 * 1000));
+                                const idx = arr.length > 1
+                                    ? (slot + Math.floor(Math.random() * arr.length)) % arr.length
+                                    : 0;
+                                bodyText = String(arr[idx] || bodyText);
+                            }
+                        } catch (_) {
+                            bodyText = rawSummary;
+                        }
+                    } else if (rawSummary) {
+                        bodyText = rawSummary;
+                    }
 
                     await webpush.sendNotification(
                         subObj,

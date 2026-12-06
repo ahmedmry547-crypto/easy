@@ -4406,16 +4406,28 @@ export default function Home() {
     return outputArray;
   };
 
-  const buildPushSummaryText = () => {
-    const firstUnstarted = smartReport.unstartedSubjects[0];
-    const firstProg = smartReport.inProgressSubjects[0];
+  const buildPushPendingList = () => {
     const lvl = selectedLevel === '2' ? 'Level 2' : 'Level 1';
-    if (firstUnstarted) {
-      return `مادة «${firstUnstarted.name}» (${lvl}) لسه ما ذاكرتهاش — ادخل ابدأ فيها دلوقتي!`;
+    const items = [];
+    (smartReport.unstartedSubjects || []).forEach((sub) => {
+      if (sub && sub.name) {
+        items.push(`مادة «${sub.name}» (${lvl}) لسه ما ذاكرتهاش — ادخل ابدأ فيها دلوقتي!`);
+      }
+    });
+    (smartReport.inProgressSubjects || []).forEach((sub) => {
+      if (sub && sub.name) {
+        items.push(`كمّل مادة «${sub.name}» (${lvl}) — لسه عليك ${formatArNum(sub.remaining)} ملفات.`);
+      }
+    });
+    return items.slice(0, 12);
+  };
+
+  const buildPushSummaryText = () => {
+    const list = buildPushPendingList();
+    if (list.length > 0) {
+      return list[Math.floor(Math.random() * list.length)];
     }
-    if (firstProg) {
-      return `كمّل مادة «${firstProg.name}» (${lvl}) — لسه عليك ${formatArNum(firstProg.remaining)} ملفات.`;
-    }
+    const lvl = selectedLevel === '2' ? 'Level 2' : 'Level 1';
     return `عاش! مخلّص مواد ${lvl} المتاحة — راجع بالكويز السريع!`;
   };
 
