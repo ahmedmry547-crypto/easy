@@ -3964,7 +3964,7 @@ export default function Home() {
     }
   };
 
-  const handleRunAiAction = async (action) => {
+  const handleRunAiAction = async (action, forceFresh = false) => {
     if (!isSubscribed) {
       showToast('المساعد الذكي متاح للمشتركين فقط', 'warn');
       return;
@@ -4016,7 +4016,7 @@ export default function Home() {
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
           action,
-          lectureId: aiSelectedLecture.id || aiSelectedLecture.name,
+          lectureId: forceFresh ? `${aiSelectedLecture.id || aiSelectedLecture.name}_fresh_${Date.now()}` : (aiSelectedLecture.id || aiSelectedLecture.name),
           lectureName: aiSelectedLecture.name,
           text: optimizedText,
           question:
@@ -9935,6 +9935,24 @@ export default function Home() {
                               <span className={`status-chip ${aiWasCached ? 'is-ok' : 'is-info'}`}>
                                 {aiWasCached ? 'محفوظ جاهز من الدفعة' : 'تم التوليد الآن'}
                               </span>
+                                {aiResultAction && !aiGenerating ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRunAiAction(aiResultAction, true)}
+                                    title="تجاهل الكاش وتوليد إجابة جديدة"
+                                    style={{
+                                      padding: '4px 10px',
+                                      fontSize: '12px',
+                                      borderRadius: '8px',
+                                      border: '1px solid rgba(56,189,248,0.4)',
+                                      background: 'rgba(56,189,248,0.12)',
+                                      color: '#38bdf8',
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    🔄 إعادة توليد
+                                  </button>
+                                ) : null}
                               <span className="meta-lock">
                                 <Icon name="lock" size={13} /> محمي
                               </span>
