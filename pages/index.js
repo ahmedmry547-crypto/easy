@@ -12,6 +12,8 @@ const SUB_STORAGE_KEY = 'daftary_sub_v1';
   const TRIAL_START_KEY = 'daftary_trial_start_v1';
   const TRIAL_AI_KEY = 'daftary_trial_ai_v1';
   const TRIAL_ENDED_SHOWN_KEY = 'daftary_trial_ended_shown_v1';
+  const TRIAL_DOWNLOADED_KEY = 'daftary_trial_downloaded_v1';
+  const TRIAL_UPLOADED_KEY = 'daftary_trial_uploaded_v1';
   const WA_CHANNEL_URL = 'https://whatsapp.com/channel/0029Vb9Mis75EjxsglwZWx3u';
   const WA_DIRECT_URL = 'https://wa.me/201122479813?text=%D8%A7%D9%84%D8%B3%D9%84%D8%A7%D9%85%20%D8%B9%D9%84%D9%8A%D9%83%D9%85%D8%8C%20%D9%83%D9%86%D8%AA%20%D8%A8%D8%AC%D8%B1%D8%A8%20%D9%85%D9%86%D8%B5%D8%A9%20%D8%AF%D9%81%D8%AA%D8%B1%D9%8A%20%D9%88%D8%B9%D8%A7%D9%8A%D8%B2%20%D8%A3%D8%B4%D8%AA%D8%B1%D9%83%20%D9%88%D8%A3%D8%B3%D8%AA%D9%84%D9%85%20%D9%83%D9%88%D8%AF%20%D8%A7%D9%84%D8%AA%D9%81%D8%B9%D9%8A%D9%84%20%F0%9F%93%9A';
 const DEVICE_STORAGE_KEY = 'daftary_device_id';
@@ -1743,6 +1745,8 @@ export default function Home() {
   const [trialStartAt, setTrialStartAt] = useState(null);
   const [trialNow, setTrialNow] = useState(() => Date.now());
   const [trialAiUsed, setTrialAiUsed] = useState({});
+  const [trialDownloaded, setTrialDownloaded] = useState(false);
+  const [trialUploaded, setTrialUploaded] = useState(false);
   const [showTrialWelcomeModal, setShowTrialWelcomeModal] = useState(false);
   const [showTrialEndedModal, setShowTrialEndedModal] = useState(false);
   const [redirectCountdown, setRedirectCountdown] = useState(10);
@@ -2223,6 +2227,42 @@ export default function Home() {
     showToast('🎁 بدأت تجربتك المجانية لمدة 7 دقائق!', 'ok');
   };
 
+  const hasUsedTrialDownload = () => {
+    if (isPaidSub) return false;
+    if (trialDownloaded) return true;
+    try {
+      return localStorage.getItem(TRIAL_DOWNLOADED_KEY) === '1';
+    } catch (_) {
+      return false;
+    }
+  };
+
+  const markTrialDownloadUsed = () => {
+    if (isPaidSub) return;
+    setTrialDownloaded(true);
+    try {
+      localStorage.setItem(TRIAL_DOWNLOADED_KEY, '1');
+    } catch (_) {}
+  };
+
+  const hasUsedTrialUpload = () => {
+    if (isPaidSub) return false;
+    if (trialUploaded) return true;
+    try {
+      return localStorage.getItem(TRIAL_UPLOADED_KEY) === '1';
+    } catch (_) {
+      return false;
+    }
+  };
+
+  const markTrialUploadUsed = () => {
+    if (isPaidSub) return;
+    setTrialUploaded(true);
+    try {
+      localStorage.setItem(TRIAL_UPLOADED_KEY, '1');
+    } catch (_) {}
+  };
+
   useEffect(() => {
     if (isPaidSub || !trialStartAt) return;
     const endAt = Number(trialStartAt) + TRIAL_DURATION_MS;
@@ -2580,6 +2620,10 @@ export default function Home() {
       showToast('هذه الميزة متاحة للمشتركين فقط', 'warn');
       return false;
     }
+    if (!isPaidSub && hasUsedTrialDownload()) {
+      showToast('متاح تنزيل ملف واحد فقط في التجربة المجانية — اشترك لتنزيل جميع الملفات 🔒', 'warn');
+      return false;
+    }
     if (!item.download_url && !item.blob) {
       showToast('رابط الملف غير متوفر', 'warn');
       return false;
@@ -2604,6 +2648,7 @@ export default function Home() {
         isGithub: true,
       });
       await loadOfflineVault();
+      markTrialDownloadUsed();
       showToast(`تم حفظ "${item.name}" في قسم التنزيلات داخل التطبيق!`, 'success');
       return true;
     } catch (err) {
@@ -2802,6 +2847,8 @@ export default function Home() {
       try {
         const rawTrialAi = localStorage.getItem(TRIAL_AI_KEY);
         if (rawTrialAi) setTrialAiUsed(JSON.parse(rawTrialAi) || {});
+        if (localStorage.getItem(TRIAL_DOWNLOADED_KEY) === '1') setTrialDownloaded(true);
+        if (localStorage.getItem(TRIAL_UPLOADED_KEY) === '1') setTrialUploaded(true);
       } catch (_) {}
 
       const isPaidNow = Boolean(parsedSub?.code && parsedSub?.expiresAt && Date.now() < Number(parsedSub.expiresAt));
@@ -2994,6 +3041,12 @@ export default function Home() {
       if (!silent) showToast('هذه الميزة متاحة للمشتركين فقط', 'warn');
       return false;
     }
+    if (!isPaidSub && hasUsedTrialDownload()) {
+      if (!silent) {
+        showToast('متاح تنزيل ملف واحد فقط في التجربة المجانية — اشترك لتنزيل جميع الملفات 🔒', 'warn');
+      }
+      return false;
+    }
     if (!fileItem.id || scriptUrls.length === 0) {
       if (!silent) showToast('تأكد من الاتصال بالإنترنت أولاً', 'warn');
       return false;
@@ -3038,6 +3091,7 @@ export default function Home() {
       });
 
       await loadOfflineVault();
+      markTrialDownloadUsed();
       if (!silent) showToast(`تم حفظ "${savedName}" في قسم التنزيلات!`, 'success');
       return true;
     } catch (e) {
@@ -3055,6 +3109,10 @@ export default function Home() {
   const saveEntireFolderOffline = async (folderItem, parentOfflineId = 'root') => {
     if (!isSubscribed) {
       showToast('هذه الميزة متاحة للمشتركين فقط', 'warn');
+      return;
+    }
+    if (!isPaidSub) {
+      showToast('في التجربة المجانية متاح تنزيل ملف واحد فقط (وليس مجلد كامل) — اشترك لتنزيل المجلدات بالكامل 🔒', 'warn');
       return;
     }
     const newOfflineFolderId = folderItem.id || 'fld_' + Date.now();
@@ -3095,9 +3153,20 @@ export default function Home() {
       showToast('رفع الملفات متاح للمشتركين فقط', 'warn');
       return;
     }
-    const files = Array.from(e.target.files || []);
+    if (!isPaidSub && hasUsedTrialUpload()) {
+      e.target.value = '';
+      showToast('متاح رفع ملف واحد فقط من جهازك في التجربة المجانية — اشترك للرفع المفتوح 🔒', 'warn');
+      return;
+    }
+    let files = Array.from(e.target.files || []);
     e.target.value = '';
     if (files.length === 0) return;
+
+    let truncatedTrialMulti = false;
+    if (!isPaidSub && files.length > 1) {
+      files = [files[0]];
+      truncatedTrialMulti = true;
+    }
 
     setUploading(true);
     let ok = 0;
@@ -3125,6 +3194,13 @@ export default function Home() {
     }
     await loadOfflineVault();
     setUploading(false);
+    if (ok > 0 && !isPaidSub) {
+      markTrialUploadUsed();
+      if (truncatedTrialMulti) {
+        showToast('تم رفع ملف واحد فقط (الحد الأقصى في التجربة المجانية) — اشترك لرفع ملفات غير محدودة 🔒', 'warn');
+        return;
+      }
+    }
     if (rejected > 0) {
       showToast(`تم رفع ${ok} وتجاهل ${rejected} (نوع غير مدعوم)`, 'warn');
     } else if (ok === files.length) {
@@ -3186,6 +3262,14 @@ export default function Home() {
 
   const handleSaveActiveToDevice = async () => {
     if (!activeFile) return;
+    if (!isSubscribed) {
+      showToast('هذه الميزة متاحة للمشتركين فقط', 'warn');
+      return;
+    }
+    if (!isPaidSub && hasUsedTrialDownload()) {
+      showToast('متاح تنزيل ملف واحد فقط في التجربة المجانية — اشترك لتنزيل جميع الملفات 🔒', 'warn');
+      return;
+    }
 
     if (
       activeFile.isGithub ||
@@ -3202,6 +3286,7 @@ export default function Home() {
 
     if (existingBlob) {
       triggerDeviceDownload(existingBlob, activeFile.name);
+      markTrialDownloadUsed();
       showToast('تم تنزيل الملف على هاتفك 📲', 'success');
       return;
     }
@@ -7583,7 +7668,7 @@ export default function Home() {
               >
                 • 📘 <strong>1 ملخص شامل</strong> + 💡 <strong>1 شرح مبسط</strong>
                 <br />• ❓ <strong>1 كويز سريع</strong> + 📝 <strong>1 امتحان متوقع</strong>
-                <br />• 📖 بعد البدء هيفتحلك <strong>دليل الاستخدام</strong> تلقائياً
+                <br />• 📥 <strong>تنزيل ملف واحد</strong> + 📤 <strong>رفع ملف واحد</strong> من جهازك<br />• 📖 بعد البدء هيفتحلك <strong>دليل الاستخدام</strong> تلقائياً
               </div>
               <button
                 type="button"
