@@ -8,7 +8,7 @@ const AI_SCRIPT_URL =
 const SUBSCRIPTION_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbz-MkkwjA6TaypH_roBHoCr5e8cO0gvX7yRDxLIj-fKFSD9udjniBTRZ2VxSLHvWkYp3w/exec';
 const SUB_STORAGE_KEY = 'daftary_sub_v1';
-  const TRIAL_DURATION_MS = 5 * 60 * 1000;
+  const TRIAL_DURATION_MS = 7 * 60 * 1000;
   const TRIAL_START_KEY = 'daftary_trial_start_v1';
   const TRIAL_AI_KEY = 'daftary_trial_ai_v1';
   const TRIAL_ENDED_SHOWN_KEY = 'daftary_trial_ended_shown_v1';
@@ -1855,6 +1855,10 @@ export default function Home() {
   };
 
   const syncMyLeaderboardRank = async (explicitName, silent = false, overrideDone = null) => {
+    if (!isPaidSub) {
+      if (!silent) showToast('اشترك عشان تكتب اسمك في لوحة الشرف 🔒', 'warn');
+      return;
+    }
     const id = deviceId || localStorage.getItem(DEVICE_STORAGE_KEY) || '';
     if (!id) return;
     const cleanName = String(explicitName ?? studentDisplayName ?? '').trim() || 'طالب دفتري';
@@ -2216,7 +2220,7 @@ export default function Home() {
     setShowTrialWelcomeModal(false);
     setActiveTab('drive');
     setShowGuideModal(true);
-    showToast('🎁 بدأت تجربتك المجانية لمدة 5 دقائق!', 'ok');
+    showToast('🎁 بدأت تجربتك المجانية لمدة 7 دقائق!', 'ok');
   };
 
   useEffect(() => {
@@ -7565,7 +7569,7 @@ export default function Home() {
                 أهلاً بك في منصة دفتري!
               </h3>
               <p style={{ margin: '0 0 12px', fontSize: '13.5px', lineHeight: 1.65, opacity: 0.9 }}>
-                ليك <strong>تجربة مجانية لمدة 5 دقائق</strong> تتصفح فيها كل المحاضرات والمكتبة والفيديوهات، وتجرب المساعد الذكي بنفسك:
+                ليك <strong>تجربة مجانية لمدة 7 دقائق</strong> تتصفح فيها كل المحاضرات والمكتبة والفيديوهات، وتجرب المساعد الذكي بنفسك:
               </p>
               <div
                 style={{
@@ -7597,7 +7601,7 @@ export default function Home() {
                   marginBottom: '8px',
                 }}
               >
-                ابدأ التجربة المجانية (5 دقائق) 🚀
+                ابدأ التجربة المجانية (7 دقائق) 🚀
               </button>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <a
@@ -7670,7 +7674,7 @@ export default function Home() {
             >
               <div style={{ fontSize: '28px', marginBottom: '6px' }}>⏳</div>
               <h3 style={{ margin: '0 0 8px', fontSize: '18px', fontWeight: 800 }}>
-                انتهت مدة التجربة المجانية (5 دقائق)
+                انتهت مدة التجربة المجانية (7 دقائق)
               </h3>
               <p style={{ margin: '0 0 12px', fontSize: '13.5px', lineHeight: 1.65, opacity: 0.9 }}>
                 نتمنى تكون المنصة عجبتك! تقدر تشترك دلوقتي وتفتح كل المواد والمساعد الذكي بالكامل، أو تتابع التحديثات على قناة واتساب:
@@ -7949,7 +7953,58 @@ export default function Home() {
                 <div style={{ fontSize: '12.5px', fontWeight: 700, marginBottom: '8px' }}>
                   🎯 رصيدك اليوم: {Math.floor((Number(dailyStudySec) || 0) / 60)} دقيقة • {Object.keys(completedIds || {}).length} محاضرة ✓
                 </div>
-                {lbLockedMonth === new Date().toISOString().slice(0, 7) && studentDisplayName.trim() ? (
+                {!isPaidSub ? (
+                  <div
+                    style={{
+                      padding: '11px 12px',
+                      borderRadius: '12px',
+                      background: 'rgba(245, 158, 11, 0.14)',
+                      border: '1px solid rgba(245, 158, 11, 0.38)',
+                      fontSize: '12.5px',
+                      lineHeight: 1.6,
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div style={{ fontWeight: 800, marginBottom: '7px' }}>
+                      🔒 اشترك عشان تكتب اسمك في لوحة الشرف وتنافس مع زمايلك!
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                      <a
+                        href={WA_DIRECT_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          padding: '7px 13px',
+                          borderRadius: '9px',
+                          background: '#16a34a',
+                          color: '#ffffff',
+                          fontWeight: 700,
+                          fontSize: '12px',
+                          textDecoration: 'none',
+                        }}
+                      >
+                        💬 تواصل للاشتراك
+                      </a>
+                      <a
+                        href={WA_CHANNEL_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          padding: '7px 13px',
+                          borderRadius: '9px',
+                          border: '1px solid rgba(59, 130, 246, 0.45)',
+                          background: 'rgba(37, 99, 235, 0.16)',
+                          color: 'inherit',
+                          fontWeight: 700,
+                          fontSize: '12px',
+                          textDecoration: 'none',
+                        }}
+                      >
+                        📢 قناة الواتساب
+                      </a>
+                    </div>
+                  </div>
+                ) : lbLockedMonth === new Date().toISOString().slice(0, 7) && studentDisplayName.trim() ? (
                   <div
                     style={{
                       padding: '9px 12px',
