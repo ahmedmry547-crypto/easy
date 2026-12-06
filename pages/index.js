@@ -8597,18 +8597,69 @@ export default function Home() {
                 ) : lbLockedMonth === new Date().toISOString().slice(0, 7) && studentDisplayName.trim() ? (
                   <div
                     style={{
-                      padding: '9px 12px',
+                      padding: '10px 12px',
                       borderRadius: '10px',
                       background: 'rgba(22, 163, 74, 0.16)',
                       border: '1px solid rgba(34, 197, 94, 0.35)',
                       fontSize: '12.5px',
                       lineHeight: 1.5,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      flexWrap: 'wrap',
                     }}
                   >
-                    <strong>✅ مسجل هذا الشهر باسم: {studentDisplayName}</strong>
-                    <div style={{ opacity: 0.8, fontSize: '11.5px', marginTop: '2px' }}>
-                      نقاطك وترتيبك بيتحدثوا تلقائياً مع كل دقيقة مذاكرة أو محاضرة ✓
+                    <div style={{ flex: 1, minWidth: '180px' }}>
+                      <strong>✅ مسجل هذا الشهر باسم: {studentDisplayName}</strong>
+                      <div style={{ opacity: 0.8, fontSize: '11.5px', marginTop: '2px' }}>
+                        نقاطك وترتيبك بيتحدثوا تلقائياً مع كل دقيقة مذاكرة أو محاضرة ✓
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const myId = deviceId || localStorage.getItem(DEVICE_STORAGE_KEY) || '';
+                        try {
+                          localStorage.removeItem('daftary_student_name_v1');
+                          localStorage.removeItem('daftary_lb_locked_month_v1');
+                        } catch (_) {}
+                        setStudentDisplayName('');
+                        setLbLockedMonth('');
+                        if (myId) {
+                          setLeaderboardList((prev) => prev.filter((row) => row.id !== myId));
+                          try {
+                            const r = await fetch('/api/community', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                action: 'remove_leaderboard',
+                                id: myId,
+                                targetId: myId,
+                              }),
+                            });
+                            const d = await r.json().catch(() => null);
+                            if (d && Array.isArray(d.top)) {
+                              setLeaderboardList(d.top);
+                            }
+                          } catch (_) {}
+                        }
+                        showToast('🗑️ تم حذف اسمك — يمكنك كتابة اسمك وإضافته من جديد', 'ok');
+                      }}
+                      style={{
+                        flexShrink: 0,
+                        padding: '6px 11px',
+                        borderRadius: '8px',
+                        border: '1px solid rgba(239, 68, 68, 0.45)',
+                        background: 'rgba(239, 68, 68, 0.16)',
+                        color: dark ? '#fca5a5' : '#b91c1c',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      🗑️ حذف اسمي
+                    </button>
                   </div>
                 ) : (
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'center', width: '100%' }}>
