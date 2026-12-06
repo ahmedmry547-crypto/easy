@@ -215,6 +215,23 @@ async function ensureXlsxLoaded() {
   }
 }
 
+async function ensureTesseractLoaded() {
+  if (!window.Tesseract) {
+    await loadExternalScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+  }
+}
+
+async function extractTextFromImageBlob(blob) {
+  await ensureTesseractLoaded();
+  const worker = await window.Tesseract.createWorker('ara+eng');
+  try {
+    const { data } = await worker.recognize(blob);
+    return String(data?.text || '').trim();
+  } finally {
+    await worker.terminate();
+  }
+}
+
 async function extractTextFromPdfBlob(blob) {
   await ensurePdfJsLoaded();
   const arrayBuffer = await blob.arrayBuffer();
@@ -235,7 +252,39 @@ async function extractTextFromPdfBlob(blob) {
     fullText += `\n--- صفحة ${pageNum} ---\n${pageStr}`;
     if (fullText.length > 35000) break;
   }
-  return fullText.trim();
+
+  const meaningfulChars = fullText.replace(/---\s*صفحة\s*\d+\s*---/g, '').replace(/\s+/g, '');
+  if (meaningfulChars.length >= 60) {
+    return fullText.trim();
+  }
+
+  // الملف عبارة عن صور ممسوحة ضوئياً (Scanned PDF) — تشغيل OCR مجاني داخل المتصفح
+  await ensureTesseractLoaded();
+  const worker = await window.Tesseract.createWorker('ara+eng');
+  let ocrText = '';
+  const maxOcrPages = Math.min(pdf.numPages, 12);
+  try {
+    for (let pageNum = 1; pageNum <= maxOcrPages; pageNum++) {
+      const page = await pdf.getPage(pageNum);
+      const viewport = page.getViewport({ scale: 2.0 });
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      const ctx = canvas.getContext('2d');
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      const { data } = await worker.recognize(canvas);
+      const pageOcr = String(data?.text || '').trim();
+      if (pageOcr) {
+        ocrText += `\n--- صفحة ${pageNum} ---\n${pageOcr}`;
+      }
+      canvas.width = 0;
+      canvas.height = 0;
+      if (ocrText.length > 35000) break;
+    }
+  } finally {
+    await worker.terminate();
+  }
+  return ocrText.trim();
 }
 
 async function extractTextFromOfficeBlob(blob, lowerName) {
