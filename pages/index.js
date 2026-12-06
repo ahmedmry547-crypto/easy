@@ -1689,6 +1689,480 @@ function Icon({ name, size = 20, className = '', strokeWidth = 1.8 }) {
     </svg>
   );
 }
+
+function parseInteractiveQuiz(rawText = '') {
+  const text = String(rawText || '').trim();
+  if (!text) return { questions: [], extraText: '' };
+
+  // محاولة قراءة JSON إن وجد
+  try {
+    const jsonMatch = text.match(/\{[\s\S]*"questions"[\s\S]*\}|\[[\s\S]*\]/);
+    if (jsonMatch) {
+      const parsed = JSON.parse(jsonMatch[0]);
+      const arr = Array.isArray(parsed) ? parsed : parsed.questions;
+      if (Array.isArray(arr) && arr.length > 0) {
+        const qs = arr
+          .map((item, idx) => {
+            const opts = Array.isArray(item.options) ? item.options.map(String) : [];
+            let correctIdx = typeof item.correctIndex === 'number' ? item.correctIndex : -1;
+            if (correctIdx < 0 && item.answer !== undefined) {
+              const ansStr = String(item.answer).trim();
+              const letterMap = { 'أ': 0, 'ا': 0, 'ب': 1, 'ج': 2, 'د': 3, 'ه': 4, 'هـ': 4, A: 0, B: 1, C: 2, D: 3, E: 4 };
+              if (letterMap[ansStr.toUpperCase()] !== undefined) correctIdx = letterMap[ansStr.toUpperCase()];
+              else correctIdx = opts.findIndex((o) => o.includes(ansStr) || ansStr.includes(o));
+            }
+            if (!item.question || opts.length < 2 || correctIdx < 0 || correctIdx >= opts.length) return null;
+            return {
+              num: idx + 1,
+              question: String(item.question).trim(),
+              options: opts,
+              correctIndex: correctIdx,
+              explanation: item.explanation ? String(item.explanation).trim() : '',
+            };
+          })
+          .filter(Boolean);
+        if (qs.length > 0) return { questions: qs, extraText: '' };
+      }
+    }
+  } catch (_) {}
+
+  const lines = text.split(/\r?\n/);
+  const letterToIdx = {
+    'أ': 0, 'ا': 0, 'إ': 0, 'آ': 0,
+    'ب': 1,
+    'ج': 2,
+    'د': 3,
+    'ه': 4, 'هـ': 4,
+    a: 0, b: 1, c: 2, d: 3, e: 4,
+  };
+
+  // التقاط مفتاح الإجابات إذا كان في آخر النص
+  const bottomAnswerKey = {};
+  let answerKeyStartLine = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].replace(/[*#_]/g, '').trim();
+    if (/^(?:نموذج\s*الإجابة|الإجابات(?:\s*النموذجية|\s*الصحيحة)?|الحلول|مفتاح\s*الإجابة|Answer\s*Key)\s*:?$/i.test(t)) {
+      answerKeyStartLine = i;
+      for (let j = i + 1; j < lines.length; j++) {
+        const sub = lines[j].replace(/[*_]/g, '').trim();
+        const m = sub.match(/^(?:س|Q)?\s*(\d+)\s*[\)\.\-:\–]\s*\(?([أاإآبدجهـA-Ea-e])\)?/i);
+        if (m) {
+          const qn = Number(m[1]);
+          const ch = m[2].toLowerCase();
+          if (letterToIdx[ch] !== undefined) bottomAnswerKey[qn] = letterToIdx[ch];
+        }
+      }
+      break;
+    }
+  }
+
+  const questions = [];
+  const extraLines = [];
+  let cur = null;
+
+  const flushCur = () => {
+    if (!cur) return;
+    if (cur.correctIndex === -1 && bottomAnswerKey[cur.num] !== undefined) {
+      cur.correctIndex = bottomAnswerKey[cur.num];
+    }
+    if (cur.options.length >= 2 && cur.correctIndex >= 0 && cur.correctIndex < cur.options.length) {
+      questions.push(cur);
+    } else {
+      extraLines.push(cur.rawLines.join('\n'));
+    }
+    cur = null;
+  };
+
+  const qStartRegex = /^(?:\*\*|###?\s*)?(?:السؤال\s*)?(?:س|Q|Question)?\s*(\d+)\s*[\)\.\-:\–]\s*(.+)$/i;
+  const optRegex = /^(?:[-*•]\s*)?(?:\*\*)?\(?([أاإآبدجهـA-Ea-e])\)?\s*[\)\.\-:\–]\s*(.+)$/;
+  const ansRegex = /^(?:[-*•✅✔️]\s*)?(?:\*\*)?(?:الإجابة(?:\s*الصحيحة)?|الاجابة(?:\s*الصحيحة)?|الحل(?:\s*الصحيح)?|الجواب|الصحيح|Answer|Correct(?:\s*Answer)?)\s*:?\s*(?:\*\*)?\s*(.+)$/i;
+  const expRegex = /^(?:[-*•💡]\s*)?(?:\*\*)?(?:الشرح|التعليل|التفسير|السبب|توضيح|Explanation|Reason)\s*:?\s*(?:\*\*)?\s*(.+)$/i;
+
+  for (let i = 0; i < answerKeyStartLine; i++) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      if (cur) cur.rawLines.push(rawLine);
+      else extraLines.push('');
+      continue;
+    }
+
+    const optMatch = trimmed.match(optRegex);
+    if (cur && optMatch) {
+      const ch = optMatch[1].toLowerCase();
+      const idx = letterToIdx[ch];
+      if (idx !== undefined) {
+        const cleanOpt = optMatch[2].replace(/\*\*/g, '').trim();
+        cur.options.push({ idx, text: cleanOpt, letter: optMatch[1] });
+        cur.rawLines.push(rawLine);
+        continue;
+      }
+    }
+
+    const ansMatch = trimmed.match(ansRegex);
+    if (cur && ansMatch) {
+      const ansBody = ansMatch[1].replace(/\*\*/g, '').trim();
+      const letterMatch = ansBody.match(/^\(?([أاإآبدجهـA-Ea-e])\)?(?:\s*[\)\.\-:\–]|\s|$)/i);
+      if (letterMatch && letterToIdx[letterMatch[1].toLowerCase()] !== undefined) {
+        const targetIdx = letterToIdx[letterMatch[1].toLowerCase()];
+        const foundPos = cur.options.findIndex((o) => o.idx === targetIdx);
+        cur.correctIndex = foundPos >= 0 ? foundPos : targetIdx;
+      } else {
+        const byText = cur.options.findIndex(
+          (o) => o.text && (ansBody.includes(o.text) || o.text.includes(ansBody))
+        );
+        if (byText >= 0) cur.correctIndex = byText;
+      }
+      // استخراج التعليل إن جاء في نفس سطر الإجابة
+      const inlineExp = ansBody.match(/(?:الشرح|التعليل|التفسير|السبب)\s*:\s*(.+)$/);
+      if (inlineExp && !cur.explanation) {
+        cur.explanation = inlineExp[1].trim();
+      }
+      cur.rawLines.push(rawLine);
+      continue;
+    }
+
+    const expMatch = trimmed.match(expRegex);
+    if (cur && expMatch) {
+      cur.explanation = expMatch[1].replace(/\*\*/g, '').trim();
+      cur.rawLines.push(rawLine);
+      continue;
+    }
+
+    const qMatch = trimmed.match(qStartRegex);
+    if (qMatch && !optMatch) {
+      flushCur();
+      const qNum = Number(qMatch[1]) || questions.length + 1;
+      const qText = qMatch[2].replace(/\*\*/g, '').trim();
+      cur = {
+        num: qNum,
+        question: qText,
+        options: [],
+        correctIndex: -1,
+        explanation: '',
+        rawLines: [rawLine],
+      };
+      continue;
+    }
+
+    if (cur) {
+      cur.rawLines.push(rawLine);
+      if (cur.options.length === 0) {
+        cur.question += ' ' + trimmed.replace(/\*\*/g, '');
+      }
+    } else {
+      extraLines.push(rawLine);
+    }
+  }
+
+  flushCur();
+
+  const normalized = questions.map((q, idx) => ({
+    num: idx + 1,
+    question: q.question,
+    options: q.options.map((o) => o.text),
+    correctIndex: q.correctIndex,
+    explanation: q.explanation,
+  }));
+
+  return {
+    questions: normalized,
+    extraText: extraLines.join('\n').replace(/\n{3,}/g, '\n\n').trim(),
+  };
+}
+
+function InteractiveQuizView({ content, dark, onReset }) {
+  const { questions, extraText } = useMemo(() => parseInteractiveQuiz(content), [content]);
+  const [selectedAnswers, setSelectedAnswers] = useState({});
+
+  useEffect(() => {
+    setSelectedAnswers({});
+  }, [content]);
+
+  if (!questions || questions.length === 0) {
+    return <TypedAiContent content={content} />;
+  }
+
+  const total = questions.length;
+  const answeredCount = Object.keys(selectedAnswers).length;
+  const score = questions.reduce((acc, q, idx) => {
+    return selectedAnswers[idx] === q.correctIndex ? acc + 1 : acc;
+  }, 0);
+  const percent = total > 0 ? Math.round((score / total) * 100) : 0;
+  const isFinished = answeredCount === total;
+  const arLetters = ['أ', 'ب', 'ج', 'د', 'هـ'];
+
+  const handleChoose = (qIdx, optIdx) => {
+    if (selectedAnswers[qIdx] !== undefined) return;
+    setSelectedAnswers((prev) => ({ ...prev, [qIdx]: optIdx }));
+  };
+
+  const handleRestart = () => {
+    setSelectedAnswers({});
+    if (onReset) onReset();
+  };
+
+  return (
+    <div dir="rtl" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      {/* شريط النتيجة والتقدم */}
+      <div
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 5,
+          padding: '12px 14px',
+          borderRadius: '14px',
+          background: dark ? 'rgba(15, 23, 42, 0.94)' : 'rgba(248, 250, 252, 0.96)',
+          backdropFilter: 'blur(8px)',
+          border: '1px solid rgba(59, 130, 246, 0.35)',
+          boxShadow: '0 8px 20px rgba(0,0,0,0.12)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span
+              style={{
+                padding: '4px 10px',
+                borderRadius: '999px',
+                background: 'rgba(37, 99, 235, 0.18)',
+                border: '1px solid rgba(59, 130, 246, 0.4)',
+                fontWeight: 800,
+                fontSize: '13px',
+              }}
+            >
+              🎯 النتيجة: {score} / {total}
+            </span>
+            <span style={{ fontSize: '12.5px', opacity: 0.85 }}>
+              تم حل <strong>{answeredCount}</strong> من <strong>{total}</strong>
+            </span>
+          </div>
+
+          {answeredCount > 0 && (
+            <button
+              type="button"
+              onClick={handleRestart}
+              style={{
+                padding: '5px 11px',
+                borderRadius: '9px',
+                border: '1px solid rgba(148,163,184,0.4)',
+                background: 'transparent',
+                color: 'inherit',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              إعادة الكويز 🔄
+            </button>
+          )}
+        </div>
+
+        <div
+          style={{
+            marginTop: '8px',
+            height: '6px',
+            borderRadius: '999px',
+            background: dark ? 'rgba(51,65,85,0.7)' : '#e2e8f0',
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            style={{
+              width: `${Math.round((answeredCount / total) * 100)}%`,
+              height: '100%',
+              background: 'linear-gradient(90deg, #2563eb, #16a34a)',
+              transition: 'width 0.25s ease',
+            }}
+          />
+        </div>
+      </div>
+
+      {/* بطاقات الأسئلة */}
+      {questions.map((q, qIdx) => {
+        const picked = selectedAnswers[qIdx];
+        const hasAnswered = picked !== undefined;
+        const isRight = picked === q.correctIndex;
+
+        return (
+          <div
+            key={qIdx}
+            style={{
+              padding: '14px',
+              borderRadius: '14px',
+              background: dark ? 'rgba(30, 41, 59, 0.55)' : '#ffffff',
+              border: hasAnswered
+                ? isRight
+                  ? '1.5px solid rgba(34, 197, 94, 0.55)'
+                  : '1.5px solid rgba(239, 68, 68, 0.55)'
+                : dark
+                  ? '1px solid rgba(148, 163, 184, 0.2)'
+                  : '1px solid #e2e8f0',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', marginBottom: '10px' }}>
+              <span
+                style={{
+                  flexShrink: 0,
+                  padding: '2px 8px',
+                  borderRadius: '8px',
+                  background: hasAnswered
+                    ? isRight
+                      ? 'rgba(22, 163, 74, 0.2)'
+                      : 'rgba(220, 38, 38, 0.2)'
+                    : 'rgba(37, 99, 235, 0.16)',
+                  fontWeight: 800,
+                  fontSize: '12px',
+                }}
+              >
+                س{q.num}
+              </span>
+              <div style={{ fontWeight: 700, fontSize: '14px', lineHeight: 1.6 }}>{q.question}</div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+              {q.options.map((optText, optIdx) => {
+                const isSelected = picked === optIdx;
+                const isCorrectOpt = q.correctIndex === optIdx;
+
+                let bg = dark ? 'rgba(15, 23, 42, 0.6)' : '#f8fafc';
+                let border = dark ? '1px solid rgba(148,163,184,0.25)' : '1px solid #cbd5e1';
+                let badge = '';
+
+                if (hasAnswered) {
+                  if (isCorrectOpt) {
+                    bg = 'rgba(22, 163, 74, 0.22)';
+                    border = '1.5px solid #22c55e';
+                    badge = '✅';
+                  } else if (isSelected) {
+                    bg = 'rgba(220, 38, 38, 0.22)';
+                    border = '1.5px solid #ef4444';
+                    badge = '❌';
+                  }
+                }
+
+                return (
+                  <button
+                    key={optIdx}
+                    type="button"
+                    disabled={hasAnswered}
+                    onClick={() => handleChoose(qIdx, optIdx)}
+                    style={{
+                      width: '100%',
+                      textAlign: 'right',
+                      padding: '10px 12px',
+                      borderRadius: '11px',
+                      background: bg,
+                      border,
+                      color: 'inherit',
+                      fontSize: '13.5px',
+                      lineHeight: 1.5,
+                      cursor: hasAnswered ? 'default' : 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      transition: 'all 0.15s ease',
+                    }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <strong
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          width: '24px',
+                          height: '24px',
+                          borderRadius: '7px',
+                          background: 'rgba(148,163,184,0.18)',
+                          fontSize: '12px',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {arLetters[optIdx] || optIdx + 1}
+                      </strong>
+                      <span>{optText}</span>
+                    </span>
+                    {badge && <span style={{ fontSize: '15px', flexShrink: 0 }}>{badge}</span>}
+                  </button>
+                );
+              })}
+            </div>
+
+            {hasAnswered && q.explanation && (
+              <div
+                style={{
+                  marginTop: '10px',
+                  padding: '9px 11px',
+                  borderRadius: '10px',
+                  background: 'rgba(59, 130, 246, 0.12)',
+                  border: '1px solid rgba(59, 130, 246, 0.3)',
+                  fontSize: '12.5px',
+                  lineHeight: 1.6,
+                }}
+              >
+                <strong>💡 التوضيح:</strong> {q.explanation}
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {/* بطاقة النتيجة النهائية بعد إنهاء الكويز */}
+      {isFinished && (
+        <div
+          style={{
+            padding: '16px',
+            borderRadius: '16px',
+            textAlign: 'center',
+            background:
+              percent >= 70
+                ? 'linear-gradient(135deg, rgba(22,163,74,0.22), rgba(37,99,235,0.18))'
+                : 'linear-gradient(135deg, rgba(245,158,11,0.22), rgba(37,99,235,0.15))',
+            border: '1.5px solid rgba(59,130,246,0.4)',
+          }}
+        >
+          <div style={{ fontSize: '26px', marginBottom: '4px' }}>
+            {percent >= 85 ? '🏆' : percent >= 65 ? '👏' : '📚'}
+          </div>
+          <div style={{ fontSize: '17px', fontWeight: 800, marginBottom: '4px' }}>
+            نتيجتك النهائية: {score} من {total} ({percent}%)
+          </div>
+          <div style={{ fontSize: '13px', opacity: 0.9, marginBottom: '12px' }}>
+            {percent >= 85
+              ? 'ممتاز يا بطل! مستوى رائع وفاهم المحاضرة صح 🔥'
+              : percent >= 65
+                ? 'جيد جداً! راجع الأسئلة الغلط وهتقفلها المرة الجاية 💪'
+                : 'محتاج مراجعة سريعة على ملخص المحاضرة وجرب الكويز تاني 📖'}
+          </div>
+          <button
+            type="button"
+            onClick={handleRestart}
+            style={{
+              padding: '9px 18px',
+              borderRadius: '11px',
+              border: 'none',
+              background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+              color: '#ffffff',
+              fontWeight: 800,
+              fontSize: '13px',
+              cursor: 'pointer',
+            }}
+          >
+            إعادة حل الكويز من جديد 🔄
+          </button>
+        </div>
+      )}
+
+      {/* عرض باقي الأسئلة المقالية إن وجدت في الامتحان المتوقع */}
+      {extraText && (
+        <div style={{ marginTop: '6px' }}>
+          <FormattedAiContent content={extraText} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TypedAiContent({ content }) {
   const [shownLen, setShownLen] = useState(0);
 
@@ -3519,8 +3993,13 @@ export default function Home() {
           lectureId: aiSelectedLecture.id || aiSelectedLecture.name,
           lectureName: aiSelectedLecture.name,
           text: optimizedText,
-          question: action === 'custom' ? aiCustomQuestion.trim() : '',
-          concise: true,
+          question:
+            action === 'custom'
+              ? aiCustomQuestion.trim()
+              : action === 'quiz'
+                ? 'اجعل جميع الأسئلة اختيار من متعدد (4 اختيارات: أ، ب، ج، د) واكتب بعد كل سؤال مباشرة: الإجابة الصحيحة: (الحرف) ثم سطر: الشرح: (سبب الإجابة باختصار).'
+                : '',
+          concise: false,
         }),
       });
       const data = await res.json();
@@ -9378,7 +9857,15 @@ export default function Home() {
                             )}
                           </div>
                           <div className="sheet-body">
-                            <TypedAiContent content={aiResponse} />
+                            {aiResultAction === 'quiz' || aiResultAction === 'exam' ? (
+                              <InteractiveQuizView
+                                content={aiResponse}
+                                dark={dark}
+                                onReset={() => showToast('تمت إعادة ضبط الكويز — ابدأ من جديد 🔄', 'info')}
+                              />
+                            ) : (
+                              <TypedAiContent content={aiResponse} />
+                            )}
                           </div>
                         </div>
                       ) : (
