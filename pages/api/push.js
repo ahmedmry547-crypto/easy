@@ -119,9 +119,7 @@ export default async function handler(req, res) {
                             const arr = JSON.parse(rawSummary);
                             if (Array.isArray(arr) && arr.length > 0) {
                                 const slot = Math.floor(Date.now() / (4 * 60 * 60 * 1000));
-                                const idx = arr.length > 1
-                                    ? (slot + Math.floor(Math.random() * arr.length)) % arr.length
-                                    : 0;
+                                const idx = slot % arr.length;
                                 bodyText = String(arr[idx] || bodyText);
                             }
                         } catch (_) {

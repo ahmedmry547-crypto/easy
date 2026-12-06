@@ -4425,7 +4425,7 @@ export default function Home() {
   const buildPushSummaryText = () => {
     const list = buildPushPendingList();
     if (list.length > 0) {
-      return list[Math.floor(Math.random() * list.length)];
+      return list[0];
     }
     const lvl = selectedLevel === '2' ? 'Level 2' : 'Level 1';
     return `عاش! مخلّص مواد ${lvl} المتاحة — راجع بالكويز السريع!`;
