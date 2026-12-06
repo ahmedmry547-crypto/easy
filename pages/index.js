@@ -7361,11 +7361,26 @@ export default function Home() {
         )}
 
         <style dangerouslySetInnerHTML={{ __html: `
-  @media (max-width: 600px) {
-    .topbar { flex-wrap: wrap !important; gap: 10px !important; }
-    .topbar > div:first-child { flex: 1 1 100% !important; min-width: 0 !important; }
-    .topbar-actions { width: 100% !important; justify-content: space-between !important; gap: 6px !important; }
-    .topbar-actions .icon-btn { flex: 1 1 0 !important; max-width: 54px !important; height: 38px !important; }
+  @media (max-width: 640px) {
+    .topbar-row {
+      flex-wrap: wrap !important;
+      gap: 10px !important;
+    }
+    .topbar-row > .brand {
+      flex: 1 1 100% !important;
+      min-width: 0 !important;
+    }
+    .topbar-actions {
+      flex: 1 1 100% !important;
+      width: 100% !important;
+      justify-content: space-between !important;
+      gap: 6px !important;
+    }
+    .topbar-actions .icon-btn {
+      flex: 1 1 0 !important;
+      max-width: none !important;
+      height: 38px !important;
+    }
   }
 ` }} />
         {showFeedbackNudge && !showFeedbackModal && (
