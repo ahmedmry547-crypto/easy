@@ -1740,7 +1740,17 @@ function Icon({ name, size = 20, className = '', strokeWidth = 1.8 }) {
 }
 
 function parseInteractiveQuiz(rawText = '') {
-  const text = String(rawText || '').trim();
+  const text = String(rawText || '')
+    .replace(/\$/g, '')
+    .replace(/\\Theta/g, 'Θ')
+    .replace(/\\Omega/g, 'Ω')
+    .replace(/\\log/g, 'log')
+    .replace(/\\infty/g, '∞')
+    .replace(/\\le/g, '≤')
+    .replace(/\\ge/g, '≥')
+    .replace(/\\times/g, '×')
+    .replace(/\s+([بجدهـ]\s*[\)\.\-:\–])/g, '\n$1')
+    .trim();
   if (!text) return { questions: [], extraText: '' };
 
   const lines = text.split(/\r?\n/);
@@ -4023,8 +4033,10 @@ export default function Home() {
             action === 'custom'
               ? aiCustomQuestion.trim()
               : action === 'quiz'
-                ? 'اجعل جميع الأسئلة اختيار من متعدد (4 اختيارات: أ، ب، ج، د) واكتب بعد كل سؤال مباشرة: الإجابة الصحيحة: (الحرف) ثم سطر: الشرح: (سبب الإجابة باختصار).'
-                : '',
+                ? 'ممنوع كتابة أي ملخص أو تعريفات أو مقدمات أو عناوين أقسام أو رموز $ نهائياً. اكتب 8 أسئلة اختيار من متعدد (MCQ) فقط من محتوى الملف، والتزم حرفياً بهذا التنسيق لكل سؤال:\nس1: نص السؤال؟\nأ) الاختيار الأول\nب) الاختيار الثاني\nج) الاختيار الثالث\nد) الاختيار الرابع\nالإجابة الصحيحة: أ\nالشرح: سبب الإجابة في سطر واحد مختصر.'
+                : action === 'exam'
+                  ? 'ممنوع كتابة أسئلة مقالية أو عناوين أقسام ثانية أو مقدمات أو رموز $ نهائياً. اكتب 10 أسئلة امتحان متوقع اختيار من متعدد (MCQ) فقط تغطي أهم أفكار المحاضرة ومستويات الفهم، والتزم حرفياً بهذا التنسيق لكل سؤال:\nس1: نص السؤال؟\nأ) الاختيار الأول\nب) الاختيار الثاني\nج) الاختيار الثالث\nد) الاختيار الرابع\nالإجابة الصحيحة: أ\nالشرح: سبب الإجابة في سطر واحد مختصر.'
+                  : '',
           concise: false,
         }),
       });
@@ -7640,6 +7652,30 @@ export default function Home() {
               >
                 <span style={{ fontSize: '15px', lineHeight: 1 }}>💬</span>
               </button>
+                <a
+                  href="https://wa.me/201122479813?text=%D8%A3%D9%87%D9%84%D8%A7%D9%8B%20%D8%A3%D8%AF%D9%85%D9%86%20%D8%AF%D9%81%D8%AA%D8%B1%D9%8A%D8%8C%20%D9%85%D8%AD%D8%AA%D8%A7%D8%AC%20%D9%85%D8%B3%D8%A7%D8%B9%D8%AF%D8%A9%20%D8%A8%D8%AE%D8%B5%D9%88%D8%B5%20%D8%A7%D9%84%D9%85%D9%86%D8%B5%D8%A9%3A"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="الدعم المباشر مع الأدمن"
+                  title="الدعم المباشر مع الأدمن 🛠️"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '6px 10px',
+                    borderRadius: '10px',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    textDecoration: 'none',
+                    background: 'rgba(56, 189, 248, 0.14)',
+                    border: '1px solid rgba(56, 189, 248, 0.35)',
+                    color: '#38bdf8',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <span>🛠️</span>
+                  <span>الدعم</span>
+                </a>
               <button
                 type="button"
                 className="icon-btn"
@@ -8095,6 +8131,21 @@ export default function Home() {
                   <strong style={{ display: 'block', fontSize: '14px', marginBottom: '3px' }}>4. الحفظ والمراجعة أوفلاين 📥</strong>
                   <span style={{ fontSize: '12.5px', opacity: 0.85 }}>احفظ الملخصات والمحاضرات في التنزيلات وارجعلها في أي وقت.</span>
                 </div>
+
+                  <div style={{ padding: '10px 12px', borderRadius: '12px', background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc' }}>
+                    <strong style={{ display: 'block', fontSize: '14px', marginBottom: '3px' }}>5. عداد المذاكرة وبومودورو والإنجازات ⏱️🏆</strong>
+                    <span style={{ fontSize: '12.5px', opacity: 0.85 }}>تابع ساعات مذاكرتك اليومية بنظام التركيز (25/5)، وافتح أوسمة الإنجاز مع كل تقدم.</span>
+                  </div>
+
+                  <div style={{ padding: '10px 12px', borderRadius: '12px', background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc' }}>
+                    <strong style={{ display: 'block', fontSize: '14px', marginBottom: '3px' }}>6. لوحة الشرف والإشعارات الذكية 🔔🏅</strong>
+                    <span style={{ fontSize: '12.5px', opacity: 0.85 }}>نافس زمايلك في لوحة الشرف الشهرية، وفعّل الإشعارات عشان نفكّرك كل 4 ساعات بالمواد اللي وراك.</span>
+                  </div>
+
+                  <div style={{ padding: '10px 12px', borderRadius: '12px', background: dark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc' }}>
+                    <strong style={{ display: 'block', fontSize: '14px', marginBottom: '3px' }}>7. اقتراحاتك والدعم المباشر 💬🛠️</strong>
+                    <span style={{ fontSize: '12.5px', opacity: 0.85 }}>شاركنا أفكارك لتطوير المنصة، أو تواصل مع الأدمن مباشرة من زرار الدعم في أعلى الصفحة.</span>
+                  </div>
               </div>
 
               <button
