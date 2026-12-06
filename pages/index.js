@@ -1888,15 +1888,7 @@ export default function Home() {
     } catch (_) {}
   };
 
-  useEffect(() => {
-    const interval = setInterval(() => {
-      const savedName = localStorage.getItem('daftary_student_name_v1');
-      if (savedName && dailyStudySec >= 120) {
-        syncMyLeaderboardRank(savedName, true);
-      }
-    }, 5 * 60 * 1000);
-    return () => clearInterval(interval);
-  }, [dailyStudySec, completedIds, deviceId]);
+  
 
   const handleSubmitFeedback = async () => {
     const msg = feedbackText.trim();
@@ -1962,6 +1954,15 @@ export default function Home() {
   const [pomoSecLeft, setPomoSecLeft] = useState(25 * 60);
   const [pomoDoneCount, setPomoDoneCount] = useState(0);
   const [completedIds, setCompletedIds] = useState({});
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const savedName = localStorage.getItem('daftary_student_name_v1');
+      if (savedName && dailyStudySec >= 120) {
+        syncMyLeaderboardRank(savedName, true);
+      }
+    }, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [dailyStudySec, completedIds, deviceId]);
 
   useEffect(() => {
     try {
